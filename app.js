@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '28/11/2026 20:51 · 162acf8';
+  const APP_VERSION = '28/11/2026 21:00 · 3fbcde6';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -1129,6 +1129,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       C('amount', 'المبلغ', { ...M, total: true }), ...bankFields(bankSide('box'), '', CHQ_IN, false), C('desc', 'البيان', { full: true, optional: true })],
       defaults: () => ({ method: 'نقدي' }),
       validate: d => {
+        if (!(+d.amount > 0)) return 'المبلغ يجب أن يكون أكبر من صفر — نوع السند (قبض / صرف) هو الذي يحدد الاتجاه';
         const se = boxScopeErr(d, 'r'); if (se) return se;
         const be = bankCheck(d, bankSide('box'), false); if (be) return be;
         const pe = partyCheck(d); if (pe) return pe;
@@ -1142,6 +1143,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       defaults: () => ({ method: 'نقدي' }),
       onSelect: { from: f => { f.method.value = isBankBox(f.from.value) && isBankBox(f.to.value) ? 'تحويل بنكي' : 'نقدي'; }, to: f => { f.method.value = isBankBox(f.from.value) && isBankBox(f.to.value) ? 'تحويل بنكي' : 'نقدي'; } },
       validate: (d, rec) => {
+        if (!(+d.amount > 0)) return 'المبلغ يجب أن يكون أكبر من صفر — نوع السند (قبض / صرف) هو الذي يحدد الاتجاه';
         if (d.from === d.to) return 'لا يمكن التحويل لنفس الخزينة';
         const be = bankCheck(d, bankSide('from', 'to'), false); if (be) return be;
         const a = acc(boxAcc(d.from)); const avail = a ? ownBal(a) + (rec && rec.from === d.from ? +rec.amount : 0) : 0;
@@ -1155,6 +1157,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       C('amount', 'المبلغ', { ...M, total: true }), ...bankFields(bankSide('box'), '', CHQ_OUT, false), C('desc', 'البيان', { full: true, optional: true })],
       defaults: () => ({ method: 'نقدي' }),
       validate: (d, rec) => {
+        if (!(+d.amount > 0)) return 'المبلغ يجب أن يكون أكبر من صفر — نوع السند (قبض / صرف) هو الذي يحدد الاتجاه';
         const se = boxScopeErr(d, 'p'); if (se) return se;
         const be = bankCheck(d, bankSide('box'), true, CHQ_OUT); if (be) return be;
         const pe = partyCheck(d); if (pe) return pe;
@@ -3304,7 +3307,11 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   function unlock() {
     setTimeout(() => {
       const u = curUser();
-      if (!u || !isAdminUser(u) || !store.canWrite || (store.mode === 'cloud' && !store.canAdmin) || !legacyOpenings().length) return;
+      if (!u || !isAdminUser(u) || !store.canWrite || (store.mode === 'cloud' && !store.canAdmin)) return;
+      // سندات قبض / صرف / تحويل مستوردة سابقاً بمبالغ سالبة: تُصحح لموجبة
+      const negs = ['receipts', 'payments', 'boxTransfers'].flatMap(t => db[t].filter(r => +r.amount < 0));
+      if (negs.length) { negs.forEach(r => { r.amount = -r.amount; }); cache = {}; save(); renderNav(); scheduleRender(); toast(`تم تصحيح ${negs.length} سند بمبلغ سالب (سندات صرف كانت تزيد رصيد الخزينة)`, 6000); }
+      if (!legacyOpenings().length) return;
       const n = migrateLegacyOpenings();
       if (n) { renderNav(); scheduleRender(); toast(`تم ترحيل ${n} رصيد افتتاحي من قواعد بيانات الموردين والعملاء — تظهر في الأرصدة الافتتاحية والقيود اليومية`, 6000); }
     }, 2500);
@@ -3882,7 +3889,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     // "-" أو "—" أو "لا يوجد" في الخلية = فارغ
     if (v === '' || /^[-–—_.\/\\]+$/.test(v) || /^\(?(لا يوجد|لايوجد|بدون|فارغ|n\/?a|null|none|blank|empty)\)?$/i.test(v)) return '';
     if (c.input === 'number') {
-      const n = Number(v.replace(/[,\s]/g, ''));
+      const neg = /^\(.*\)$/.test(v) || /-$/.test(v);
+      let n = Number(v.replace(/[,\s()]/g, '').replace(/-$/, '')); if (neg && n > 0) n = -n;
       if (!Number.isFinite(n)) throw new Error(`"${c.label}" يجب أن يكون رقماً`);
       return n;
     }
@@ -3934,6 +3942,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       const out = { line: i + 2, data: {}, status: 'new', msg: '', who: String(whoIdx.map(j => r[j]).find(x => !isBlank(x)) ?? '').trim() };
       try {
         for (const c of fields) if (colIdx[c.key] >= 0) out.data[c.key] = convert(c, r[colIdx[c.key]]);
+        // المبلغ السالب في ملف القبض / الصرف / التحويل = نفس المبلغ موجباً (نوع السند يحدد الاتجاه)
+        if (['receipts', 'payments', 'boxTransfers'].includes(t) && typeof out.data.amount === 'number' && out.data.amount < 0) out.data.amount = -out.data.amount;
         const keyVal = keyIdx >= 0 ? out.data[def.key] : '';
         const sc = def.keyScope, scVal = sc ? String(out.data[sc] ?? '') : '';
         const existing = keyVal !== '' && keyVal != null ? db[t].find(x => String(x[def.key]) === String(keyVal) && (!sc || String(x[sc] || '') === scVal)) : null;
