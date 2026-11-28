@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '28/11/2026 18:59 · fbea6b2';
+  const APP_VERSION = '28/11/2026 19:07 · 70af431';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -816,7 +816,7 @@
   const chqOpen = r => r.method === 'شيك' && (r.chequeStatus || CHQ_IN[0]) !== 'مرتد' && !['محصّل', 'مصروف'].includes(r.chequeStatus);
   // قائمة "اسم المستفيد" تتغير حسب "اسم الحساب" المختار
   const treasAccOpts = () => leafAccounts().filter(a => !isTreasury(a.code) && a.code !== SYS.chqIn && a.code !== SYS.chqOut).map(accLabel);
-  // نطاق تعامل الخزينة: خزينة الإيرادات للعملاء فقط، والخزينة الرئيسية للموردين والمصروفات (والاستلام فيها بالتحويل من خزينة أو بنك)
+  // نطاق تعامل الخزينة: خزينة الإيرادات للعملاء فقط، والخزينة الرئيسية تستلم وتصرف لأي حساب ما عدا العملاء
   const BOX_ROLES = ['عام', 'إيرادات — العملاء', 'مصروفات — الموردين والمصروفات'];
   const boxRole = b => { const x = typeof b === 'string' ? db.cashboxes.find(c => c.name === b) : b; if (!x) return 'عام';
     if (x.role) return x.role; if (/الإيرادات|الايرادات/.test(x.name)) return BOX_ROLES[1]; if (/الرئيسي/.test(x.name)) return BOX_ROLES[2]; return 'عام'; };
@@ -828,13 +828,14 @@
     const own = db.cashboxes.find(b => b.name === box)?.accountNo;
     const boxes = leafAccounts().filter(a => isTreasury(a.code) && a.code !== own);
     if (isRevBox(box)) return all.filter(a => a.code.startsWith(SYS.customers)).map(accLabel);
-    if (isExpBox(box)) return kind === 'r' ? boxes.map(accLabel) : all.filter(a => a.code.startsWith(SYS.suppliers) || a.code.startsWith(SYS.expenses)).map(accLabel);
-    return [...all, ...(kind === 'r' ? boxes : [])].map(accLabel);
+    // الخزينة الرئيسية تستلم وتصرف لأي حساب ما عدا العملاء (العملاء على خزينة الإيرادات)
+    if (isExpBox(box)) return [...all.filter(a => !a.code.startsWith(SYS.customers)), ...boxes].sort(codeSort).map(accLabel);
+    return [...all, ...boxes].sort(codeSort).map(accLabel);
   };
   const boxScopeErr = (d, kind) => {
     if (!d.box) return '';
     const ok = boxAccOpts(d.box, kind).map(accCode);
-    if (d.account && !ok.includes(accCode(d.account))) return kind === 'r' && isExpBox(d.box) ? `"${d.box}" تستلم من خزينة أو بنك أو عهدة فقط (تحويل)` : isRevBox(d.box) ? `"${d.box}" تتعامل مع حسابات العملاء فقط` : `"${d.box}" تصرف على الموردين والمصروفات فقط`;
+    if (d.account && !ok.includes(accCode(d.account))) return isExpBox(d.box) ? (kind === 'r' ? `"${d.box}" لا تستلم من العملاء — تحصيل العملاء على خزينة الإيرادات` : `"${d.box}" لا تصرف للعملاء`) : isRevBox(d.box) ? `"${d.box}" تتعامل مع حسابات العملاء فقط` : `"${d.box}" تصرف على الموردين والمصروفات فقط`;
     return '';
   };
   // خزائن الصرف لأوامر الدفع وطلبات الدفع: الخزينة الرئيسية والبنوك (وليست خزينة الإيرادات)
@@ -3870,7 +3871,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     db.accounts.push(na); planAccs.push(na); cache = {};
     return accLabel(na);
   }
-  const errKind = m => /تستلم من|تتعامل مع|تصرف على/.test(m) ? 'حساب غير مسموح للخزينة' : /غير موجود في قائمة|غير موجود|ليس من|لا يتبع/.test(m) ? 'اسم/حساب غير موجود' : /مكرر|موجود من قبل/.test(m) ? 'تكرار' : /فارغة|ناقصة|مطلوب|اختر/.test(m) ? 'بيانات ناقصة'
+  const errKind = m => /حساب رئيسي/.test(m) ? 'حساب رئيسي وليس فرعياً' : /لكنه غير مسموح/.test(m) ? 'حساب غير مسموح هنا' : /لا تصرف للعملاء|لا تستلم من|تستلم من|تتعامل مع|تصرف على/.test(m) ? 'حساب غير مسموح للخزينة' : /غير موجود في قائمة|غير موجود|ليس من|لا يتبع/.test(m) ? 'اسم/حساب غير موجود' : /مكرر|موجود من قبل/.test(m) ? 'تكرار' : /فارغة|ناقصة|مطلوب|اختر/.test(m) ? 'بيانات ناقصة'
     : /تاريخ|رقماً|صيغة/.test(m) ? 'تنسيق خاطئ' : /صلاحية/.test(m) ? 'صلاحية' : /رصيد|يتجاوز|أكبر|أقل|مدين|دائن|إجمالي|كمية/.test(m) ? 'مبلغ/رصيد' : /فترة|مدة/.test(m) ? 'الفترة' : 'تحقق';
   function convert(c, raw) {
     if (raw instanceof Date) return c.input === 'month' ? isoOf(raw).slice(0, 7) : isoOf(raw);
@@ -3895,7 +3896,11 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       const nv = normAr(v), nameOf = x => normAr(String(x).replace(/^\d+\s-\s/, ''));
       const hit = opts.find(([ov, ol]) => ov === v || ol === v) || opts.find(([ov]) => /^\d+\s-\s/.test(ov) && accCode(ov) === accCode(v))
         || opts.find(([ov, ol]) => normAr(ov) === nv || normAr(ol) === nv) || opts.find(([ov, ol]) => nameOf(ov) === nameOf(v) || nameOf(ol) === nameOf(v));
-      if (!hit) { const made = planAccount(v, opts); if (made) return made; throw new Error(`"${v}" غير موجود في قائمة "${c.label}"`); }
+      if (!hit) { const made = planAccount(v, opts); if (made) return made;
+        // الاسم موجود في الدليل لكنه غير مقبول هنا: نوضح السبب بدل "غير موجود"
+        const ex = db.accounts.find(a => normAr(a.name) === normAr(String(v).replace(/^\d+\s*-\s*/, '')) || a.code === accCode(v));
+        if (ex) throw new Error(hasChildren(ex.code) ? `"${accLabel(ex)}" حساب رئيسي — اختر حساباً فرعياً تحته` : `"${accLabel(ex)}" موجود في الدليل لكنه غير مسموح في "${c.label}" هنا`);
+        throw new Error(`"${v}" غير موجود في قائمة "${c.label}"`); }
       return hit[0];
     }
     return v;
