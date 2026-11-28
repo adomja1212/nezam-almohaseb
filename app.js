@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '28/11/2026 17:31 · 6600301';
+  const APP_VERSION = '28/11/2026 18:59 · fbea6b2';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -824,15 +824,17 @@
   // حسابات السند حسب الخزينة المختارة (kind: 'r' قبض، 'p' صرف)
   const boxAccOpts = (box, kind) => {
     const all = leafAccounts().filter(a => !isTreasury(a.code) && a.code !== SYS.chqIn && a.code !== SYS.chqOut);
+    // الاستلام من خزينة / بنك / عهدة أخرى = تحويل (يُقبل في الخزينة الرئيسية)
+    const own = db.cashboxes.find(b => b.name === box)?.accountNo;
+    const boxes = leafAccounts().filter(a => isTreasury(a.code) && a.code !== own);
     if (isRevBox(box)) return all.filter(a => a.code.startsWith(SYS.customers)).map(accLabel);
-    if (isExpBox(box)) return kind === 'r' ? [] : all.filter(a => a.code.startsWith(SYS.suppliers) || a.code.startsWith(SYS.expenses)).map(accLabel);
-    return all.map(accLabel);
+    if (isExpBox(box)) return kind === 'r' ? boxes.map(accLabel) : all.filter(a => a.code.startsWith(SYS.suppliers) || a.code.startsWith(SYS.expenses)).map(accLabel);
+    return [...all, ...(kind === 'r' ? boxes : [])].map(accLabel);
   };
   const boxScopeErr = (d, kind) => {
     if (!d.box) return '';
-    if (kind === 'r' && isExpBox(d.box)) return `"${d.box}" تستلم بالتحويل من خزينة أو بنك فقط — استخدم شاشة التحويلات بين الخزائن والبنوك`;
     const ok = boxAccOpts(d.box, kind).map(accCode);
-    if (d.account && !ok.includes(accCode(d.account))) return isRevBox(d.box) ? `"${d.box}" تتعامل مع حسابات العملاء فقط` : `"${d.box}" تصرف على الموردين والمصروفات فقط`;
+    if (d.account && !ok.includes(accCode(d.account))) return kind === 'r' && isExpBox(d.box) ? `"${d.box}" تستلم من خزينة أو بنك أو عهدة فقط (تحويل)` : isRevBox(d.box) ? `"${d.box}" تتعامل مع حسابات العملاء فقط` : `"${d.box}" تصرف على الموردين والمصروفات فقط`;
     return '';
   };
   // خزائن الصرف لأوامر الدفع وطلبات الدفع: الخزينة الرئيسية والبنوك (وليست خزينة الإيرادات)
@@ -3868,7 +3870,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     db.accounts.push(na); planAccs.push(na); cache = {};
     return accLabel(na);
   }
-  const errKind = m => /غير موجود في قائمة|غير موجود|ليس من|لا يتبع/.test(m) ? 'اسم/حساب غير موجود' : /مكرر|موجود من قبل/.test(m) ? 'تكرار' : /فارغة|ناقصة|مطلوب|اختر/.test(m) ? 'بيانات ناقصة'
+  const errKind = m => /تستلم من|تتعامل مع|تصرف على/.test(m) ? 'حساب غير مسموح للخزينة' : /غير موجود في قائمة|غير موجود|ليس من|لا يتبع/.test(m) ? 'اسم/حساب غير موجود' : /مكرر|موجود من قبل/.test(m) ? 'تكرار' : /فارغة|ناقصة|مطلوب|اختر/.test(m) ? 'بيانات ناقصة'
     : /تاريخ|رقماً|صيغة/.test(m) ? 'تنسيق خاطئ' : /صلاحية/.test(m) ? 'صلاحية' : /رصيد|يتجاوز|أكبر|أقل|مدين|دائن|إجمالي|كمية/.test(m) ? 'مبلغ/رصيد' : /فترة|مدة/.test(m) ? 'الفترة' : 'تحقق';
   function convert(c, raw) {
     if (raw instanceof Date) return c.input === 'month' ? isoOf(raw).slice(0, 7) : isoOf(raw);
@@ -3906,14 +3908,14 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const norm = s => normAr(String(s ?? '').replace(/[*:]/g, ''));
     const header = (sheet[0] || []).map(norm);
     const AKA = { 'رقم الحركة': ['رقم السند', 'رقم الإذن', 'رقم المستند', 'الرقم'], 'تاريخ الحركة': ['التاريخ'], 'اسم الحساب': ['الحساب المقابل', 'الحساب'], 'اسم المخزن': ['المخزن'],
-      'اسم المستفيد / الطرف': ['المستلم منه', 'المستفيد', 'الطرف', 'العميل'], 'اسم المستفيد': ['المصروف إليه', 'المستفيد', 'الطرف', 'المورد'], 'رقم فاتورة المردودات': ['رقم المرتجع'], 'المبلغ المستحق': ['المبلغ'] };
+      'اسم المستفيد / الطرف': ['المستلم منه', 'المستفيد', 'اسم المستفيد', 'الطرف', 'العميل', 'اسم العميل', 'اسم المورد'], 'اسم المستفيد': ['المصروف إليه', 'المستفيد', 'الطرف', 'المورد'], 'رقم فاتورة المردودات': ['رقم المرتجع'], 'المبلغ المستحق': ['المبلغ'] };
     const names = c => [c.label, c.key, ...(AKA[c.label] || []), ...(c.aka || [])].map(norm);
     const colIdx = Object.fromEntries(fields.map(c => [c.key, header.findIndex(h => names(c).includes(h))]));
     const missingCols = fields.filter(c => !c.optional && !['no', 'code'].includes(c.key) && colIdx[c.key] < 0 && !(def.defaults && c.key in (def.defaults() || {})));
     const keyIdx = def.key ? colIdx[def.key] : -1;
     const seen = new Set();
     planAccs = [];
-    const whoIdx = ['party', 'supplier', 'customer', 'beneficiary', 'payee', 'name'].map(k => colIdx[k]).filter(i => i >= 0);
+    const whoIdx = ['party', 'supplier', 'customer', 'beneficiary', 'payee', 'name', 'worker', 'employee', 'account'].map(k => colIdx[k]).filter(i => i >= 0);
     const rows = sheet.slice(1).map((r, i) => {
       const out = { line: i + 2, data: {}, status: 'new', msg: '', who: String(whoIdx.map(j => r[j]).find(x => x != null && String(x).trim() !== '') ?? '').trim() };
       try {
