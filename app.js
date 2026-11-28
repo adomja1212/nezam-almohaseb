@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '28/11/2026 19:57 · 885144d';
+  const APP_VERSION = '28/11/2026 20:51 · 162acf8';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -4274,6 +4274,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           <div class="toolbar">
             ${types.length > 1 ? `<select class="input appr-type" id="apprType" aria-label="نوع المستند"><option value="">كل المستندات (${list0.length})</option>${types.map(t => `<option value="${t}" ${t === ftype ? 'selected' : ''}>${esc(modules[t].title)} (${list0.filter(x => x.t === t).length})</option>`).join('')}</select>` : ''}
             ${tab === 'mine' && list.length ? `<button class="btn ghost" id="bulkApprove" ${SEL.size ? '' : 'disabled'}>✓ اعتماد المحدد (<span id="selN">${SEL.size}</span>)</button>
+            <button class="btn ghost danger-t" id="bulkReject" ${SEL.size ? '' : 'disabled'}>✕ رفض المحدد (<span class="selN2">${SEL.size}</span>)</button>
+            <button class="btn ghost danger-t" id="rejectAll">✕✕ رفض الكل (${list.length})</button>
             <button class="btn primary" id="approveAll">✓✓ اعتماد الكل (${list.length})</button>` : ''}
           </div></div>
         <div class="table-wrap"><table>
@@ -4299,6 +4301,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     $$('[data-rej]', content).forEach(b => b.onclick = () => { const [t, id] = split(b.dataset.rej); rejectDoc(t, id); });
     $('#apprType')?.addEventListener('change', e => { state.apprType = e.target.value; SEL.clear(); renderPage(); });
     const syncSel = () => { const n = SEL.size; const s = $('#selN'); if (s) s.textContent = n; const b = $('#bulkApprove'); if (b) b.disabled = !n;
+      $$('.selN2', content).forEach(x => { x.textContent = n; }); const br = $('#bulkReject'); if (br) br.disabled = !n;
       const sa = $('#selAll'); if (sa) sa.checked = list.length > 0 && list.every(x => SEL.has(selKey(x))); };
     const setSel = (k, on) => { if (on) SEL.add(k); else SEL.delete(k); const tr = content.querySelector(`tr[data-k="${CSS.escape(k)}"]`); if (tr) { tr.classList.toggle('picked', on); const c = tr.querySelector('.sel'); if (c) c.checked = on; } };
     $('#selAll')?.addEventListener('change', e => { list.forEach(x => setSel(selKey(x), e.target.checked)); syncSel(); });
@@ -4310,6 +4313,14 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       SEL.clear(); save(); renderNav(); renderPage(); toast(`تم اعتماد ${n} مستند${fail ? ` — وتعذّر ${fail}` : ''}`, 4000);
     };
     $('#bulkApprove')?.addEventListener('click', () => { if (!SEL.size) return toast('اختر مستنداً واحداً على الأقل'); approveMany([...SEL]); });
+    // رفض جماعي بسبب واحد يظهر لمن أنشأ كل مستند
+    const rejectMany = keys => openModal(`رفض ${keys.length} مستند`, [{ key: 'note', label: 'سبب الرفض (يظهر لمن أنشأ المستندات)', input: 'text', full: true }], {}, d => {
+      if (!d.note.trim()) { toast('اكتب سبب الرفض'); return false; }
+      let n = 0, fail = 0; keys.forEach(k => { const [t, id] = k.split('|'); if (decide(t, id, false, d.note.trim())) n++; else fail++; });
+      SEL.clear(); save(); renderNav(); renderPage(); toast(`تم رفض ${n} مستند${fail ? ` — وتعذّر ${fail}` : ''}`, 4000);
+    });
+    $('#bulkReject')?.addEventListener('click', () => { if (!SEL.size) return toast('اختر مستنداً واحداً على الأقل'); rejectMany([...SEL]); });
+    $('#rejectAll')?.addEventListener('click', () => { if (!confirm(`رفض كل المستندات المعروضة (${list.length} مستند${ftype ? ` — ${modules[ftype].title}` : ''})؟`)) return; rejectMany(list.map(selKey)); });
     $('#approveAll')?.addEventListener('click', () => {
       if (!confirm(`اعتماد كل المستندات المعروضة (${list.length} مستند${ftype ? ` — ${modules[ftype].title}` : ''})؟ سيتم ترحيل قيودها.`)) return;
       approveMany(list.map(selKey));

@@ -1509,3 +1509,7 @@ tbody tr:hover td { background: #f7f9fc; }
 @page { margin: 12mm 10mm; }
 
 .auth-ver { font-size: 11px; color: var(--muted); text-align: center; margin-top: -8px; }
+
+/* أزرار الرفض الجماعي */
+.btn.danger-t { color: #b42318; border-color: #f3c3bd; }
+.btn.danger-t:hover:not(:disabled) { background: #fff4f2; }
