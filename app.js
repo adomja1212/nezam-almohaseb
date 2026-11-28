@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '28/11/2026 19:18 · f9cbe0f';
+  const APP_VERSION = '28/11/2026 19:57 · 885144d';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3876,10 +3876,11 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   const errKind = m => /حساب رئيسي/.test(m) ? 'حساب رئيسي وليس فرعياً' : /لكنه غير مسموح/.test(m) ? 'حساب غير مسموح هنا' : /لا تصرف للعملاء|لا تستلم من|تستلم من|تتعامل مع|تصرف على/.test(m) ? 'حساب غير مسموح للخزينة' : /غير موجود في قائمة|غير موجود|ليس من|لا يتبع/.test(m) ? 'اسم/حساب غير موجود' : /مكرر|موجود من قبل/.test(m) ? 'تكرار' : /فارغة|ناقصة|مطلوب|اختر/.test(m) ? 'بيانات ناقصة'
     : /تاريخ|رقماً|صيغة/.test(m) ? 'تنسيق خاطئ' : /صلاحية/.test(m) ? 'صلاحية' : /رصيد|يتجاوز|أكبر|أقل|مدين|دائن|إجمالي|كمية/.test(m) ? 'مبلغ/رصيد' : /فترة|مدة/.test(m) ? 'الفترة' : 'تحقق';
   function convert(c, raw) {
+    if (raw instanceof Date && c.input !== 'date' && c.input !== 'month') return ''; // تاريخ في عمود نصي (مثل اسم المستفيد) = فارغ
     if (raw instanceof Date) return c.input === 'month' ? isoOf(raw).slice(0, 7) : isoOf(raw);
     const v = AR_DIGITS(raw ?? '').trim();
     // "-" أو "—" أو "لا يوجد" في الخلية = فارغ
-    if (v === '' || /^[-–—_.\/\\]+$/.test(v) || /^(لا يوجد|لايوجد|بدون|n\/?a|null|none)$/i.test(v)) return '';
+    if (v === '' || /^[-–—_.\/\\]+$/.test(v) || /^\(?(لا يوجد|لايوجد|بدون|فارغ|n\/?a|null|none|blank|empty)\)?$/i.test(v)) return '';
     if (c.input === 'number') {
       const n = Number(v.replace(/[,\s]/g, ''));
       if (!Number.isFinite(n)) throw new Error(`"${c.label}" يجب أن يكون رقماً`);
@@ -3926,7 +3927,11 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const whoIdx = ['party', 'supplier', 'customer', 'beneficiary', 'payee', 'name', 'worker', 'employee', 'account'].map(k => colIdx[k]).filter(i => i >= 0);
     const markIdx = header.indexOf(norm(TPL_MARK_COL));
     const rows = sheet.slice(1).map((r, i) => [r, i]).filter(([r]) => !(markIdx >= 0 && String(r[markIdx] ?? '').trim().startsWith('مثال'))).map(([r, i]) => {
-      const out = { line: i + 2, data: {}, status: 'new', msg: '', who: String(whoIdx.map(j => r[j]).find(x => x != null && String(x).trim() !== '') ?? '').trim() };
+      // عمود "الفرع" فيه الحساب الفرعي (وعمود اسم الحساب فيه المجموعة): يُعتبر هو الحساب
+      if (colIdx.branch >= 0 && colIdx.account >= 0) { const bv = String(r[colIdx.branch] ?? '').trim();
+        if (bv && !db.branches.some(b => normAr(b.name) === normAr(bv)) && db.accounts.some(a => !hasChildren(a.code) && (a.code === accCode(bv) || normAr(a.name) === normAr(bv.replace(/^\d+\s*-\s*/, ''))))) { r = r.slice(); r[colIdx.account] = bv; r[colIdx.branch] = ''; } }
+      const isBlank = x => x == null || x instanceof Date || /^\(?(blank|فارغ)\)?$|^[-–—]$|^$/i.test(String(x).trim());
+      const out = { line: i + 2, data: {}, status: 'new', msg: '', who: String(whoIdx.map(j => r[j]).find(x => !isBlank(x)) ?? '').trim() };
       try {
         for (const c of fields) if (colIdx[c.key] >= 0) out.data[c.key] = convert(c, r[colIdx[c.key]]);
         const keyVal = keyIdx >= 0 ? out.data[def.key] : '';
