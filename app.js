@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '28/11/2026 19:07 · 70af431';
+  const APP_VERSION = '28/11/2026 19:18 · f9cbe0f';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -857,6 +857,8 @@
     cache = {}; (autoParty.made ||= []).push(`${name} — ${a.name}`); return true;
   };
   const partyCheck = d => { if (!d.account && d.party) d.account = inferAcc(d.party);
+    // استيراد بدون اسم مستفيد على حساب مورد/عميل: يُكوَّد مستفيد باسم الحساب نفسه
+    if (importing && !d.party && d.account) { const c0 = accCode(d.account), k0 = partyKind(c0); if ((k0 === 'c' || k0 === 's') && acc(c0) && c0 !== SYS.customers && c0 !== SYS.suppliers) d.party = acc(c0).name; }
     if (importing && d.party) { const c0 = accCode(d.account), k0 = partyKind(c0); fixParty(d, partyOpts(d.account)); if ((k0 === 'c' || k0 === 's') && !partyOpts(d.account).includes(d.party)) autoParty(k0, d.party, c0); } const code = accCode(d.account), k = partyKind(code), ok = partyOpts(d.account); fixParty(d, ok);
     if (!code) return 'اختر اسم الحساب';
     if (k === 'c' && !ok.includes(d.party)) return `اختر العميل من عملاء "${acc(code)?.name}"`;
@@ -3876,7 +3878,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   function convert(c, raw) {
     if (raw instanceof Date) return c.input === 'month' ? isoOf(raw).slice(0, 7) : isoOf(raw);
     const v = AR_DIGITS(raw ?? '').trim();
-    if (v === '') return '';
+    // "-" أو "—" أو "لا يوجد" في الخلية = فارغ
+    if (v === '' || /^[-–—_.\/\\]+$/.test(v) || /^(لا يوجد|لايوجد|بدون|n\/?a|null|none)$/i.test(v)) return '';
     if (c.input === 'number') {
       const n = Number(v.replace(/[,\s]/g, ''));
       if (!Number.isFinite(n)) throw new Error(`"${c.label}" يجب أن يكون رقماً`);
@@ -3921,7 +3924,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const seen = new Set();
     planAccs = [];
     const whoIdx = ['party', 'supplier', 'customer', 'beneficiary', 'payee', 'name', 'worker', 'employee', 'account'].map(k => colIdx[k]).filter(i => i >= 0);
-    const rows = sheet.slice(1).map((r, i) => {
+    const markIdx = header.indexOf(norm(TPL_MARK_COL));
+    const rows = sheet.slice(1).map((r, i) => [r, i]).filter(([r]) => !(markIdx >= 0 && String(r[markIdx] ?? '').trim().startsWith('مثال'))).map(([r, i]) => {
       const out = { line: i + 2, data: {}, status: 'new', msg: '', who: String(whoIdx.map(j => r[j]).find(x => x != null && String(x).trim() !== '') ?? '').trim() };
       try {
         for (const c of fields) if (colIdx[c.key] >= 0) out.data[c.key] = convert(c, r[colIdx[c.key]]);
@@ -3948,7 +3952,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     let made = null, newAccs = [];
     try { made = def.lineImport ? simulateGroups(t, def, rows, preset) : null; }
     finally { const pl = planAccs; planAccs = null; db.accounts = db.accounts.filter(a => !pl.includes(a)); cache = {}; newAccs = pl; }
-    return { rows, made, newAccs, unknown: (sheet[0] || []).filter((h, i) => h !== '' && !Object.values(colIdx).includes(i)), missingCols };
+    return { rows, made, newAccs, unknown: (sheet[0] || []).filter((h, i) => h !== '' && i !== markIdx && !Object.values(colIdx).includes(i)), missingCols };
   }
   // نفس خطوات التنفيذ على نسخة مؤقتة: تظهر أخطاء كل مستند (العميل، الصنف، إجمالي مدين…) في المعاينة، ثم تُستعاد البيانات كما كانت
   function simulateGroups(t, def, rows, preset) {
@@ -4021,20 +4025,36 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   }
 
   // ----- الواجهة -----
+  const TPL_MARK_COL = 'ملاحظة النموذج', TPL_MARK = 'مثال — يُتجاهل عند الاستيراد';
   async function downloadTemplate(t, preset = {}, title) {
     const fields = importFields(t), def0 = importDef(t), def = title ? { ...def0, title } : def0;
     // نموذج نوع مبيعات: المثال من فواتير نفس الحساب، وعمود الحساب مكتوب مسبقاً
     const sample0 = preset.account ? db[t].find(r => (r.account || custAcc(r.customer)) === preset.account) || db[t][0] : db[t][0];
     const sample = sample0 && Object.keys(preset).length ? { ...sample0, ...preset } : sample0;
     const head = fields.map(c => c.label + (c.optional ? '' : ' *'));
-    const exVal = c => { const v = sample[c.key] ?? ''; if (v === '' || c.input !== 'select' || typeof c.options !== 'function') return v; const o = c.options().find(x => Array.isArray(x) && String(x[0]) === String(v)); return o ? o[1] : v; };
-    const ex = sample ? fields.map(exVal) : fields.map(() => '');
+    const exVal = c => { const v = sample?.[c.key] ?? ''; if (v === '' || typeof v === 'object' || c.input !== 'select' || typeof c.options !== 'function') return typeof v === 'object' ? '' : v; const o = c.options().find(x => Array.isArray(x) && String(x[0]) === String(v)); return o ? o[1] : v; };
+    // مثال في الصف الأول: من البيانات الحالية، وما ينقص يُولَّد (تاريخ، مبلغ، أول اختيار صحيح من القائمة…)
+    const gen = {};
+    const genVal = c => {
+      const k = c.key, L = c.label;
+      if (c.input === 'date') return today();
+      if (c.input === 'month') return today().slice(0, 7);
+      if (c.input === 'number') return /دائن|خصم|ضريبة|خصومات|استقطاع/.test(L) ? 0 : /كمية|عدد/.test(L) ? 10 : /سعر/.test(L) ? 50 : /نسبة|%/.test(L) ? 0 : /رصيد|حد/.test(L) ? 0 : 1000;
+      if (c.input === 'select') { try { const o = (c.options.length ? c.options({ ...preset, ...gen }) : c.options()) || []; const f = o.find(x => (Array.isArray(x) ? x[0] : x) !== ''); return f == null ? '' : Array.isArray(f) ? f[1] : f; } catch { return ''; } }
+      if (k === 'no' || k === 'code') return '';
+      if (/phone|هاتف|موبايل|تليفون/.test(k + L)) return '01000000000';
+      if (/البيان|ملاحظ|وصف/.test(L)) return 'مثال — عدّل أو احذف هذا الصف';
+      if (/اسم/.test(L)) return `مثال ${L.replace(/^اسم\s*/, '').split(' /')[0]}`;
+      return '';
+    };
+    const ex = fields.map(c => { let v = exVal(c); if (v === '' || v == null) v = genVal(c); if (v !== '') gen[c.key] = c.input === 'select' && typeof c.options === 'function' ? (c.options().find(x => Array.isArray(x) && x[1] === v)?.[0] ?? v) : v; return v; });
+    head.push(TPL_MARK_COL); ex.push(TPL_MARK);
     const X = await loadXLSX();
     if (X) {
       const ws = X.utils.aoa_to_sheet([head, ex]);
-      ws['!cols'] = fields.map(c => ({ wch: Math.max(14, c.label.length + 4) }));
+      ws['!cols'] = [...fields.map(c => ({ wch: Math.max(14, c.label.length + 4) })), { wch: 22 }];
       const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'بيانات');
-      const notes = [['تعليمات'], ['الصف الأول أسماء الأعمدة كما هي — الأعمدة المعلّمة بـ * مطلوبة للسجلات الجديدة'], ['الصف الثاني مثال من البيانات الحالية — احذفه أو عدّله'],
+      const notes = [['تعليمات'], ['الصف الأول أسماء الأعمدة كما هي — الأعمدة المعلّمة بـ * مطلوبة للسجلات الجديدة'], ['الصف الثاني مثال (مكتوب في آخر عمود "مثال") — يتم تجاهله تلقائياً عند الاستيراد، ويمكن حذفه أو الكتابة تحته'],
         ['التواريخ: 2026-11-23 أو 23/11/2026'], ['القوائم (العميل، المورد، الخزينة، الحساب...) يجب أن تطابق الأسماء الموجودة في البرنامج'],
         [def.key ? `للتعديل: اكتب ${fields.find(c => c.key === def.key)?.label} لسجل موجود واختر "إضافة وتحديث"، والأعمدة الفارغة لا تُغيَّر` : 'هذا الجدول يقبل الإضافة فقط']];
       X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(notes), 'تعليمات');
