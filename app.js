@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '27/11/2026, 11:45';
+  const APP_VERSION = '28/11/2026 17:07 · 43a343d';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -845,7 +845,16 @@
     return [...new Set(k === 'e' ? [...staffNames(), ...db.workers.map(w => w.name), ...hist] : hist)]; };
   const fixParty = (d, ok) => { if (d.party && !ok.includes(d.party)) { const m = ok.find(o => normAr(o) === normAr(d.party)); if (m) d.party = m; } };
   const inferAcc = n => { const c = isCustomer(n) ? custAcc(n) : isSupplier(n) ? suppAcc(n) : ownerAcc(n); return c && acc(c) ? accLabel(acc(c)) : ''; };
-  const partyCheck = d => { if (!d.account && d.party) d.account = inferAcc(d.party); const code = accCode(d.account), k = partyKind(code), ok = partyOpts(d.account); fixParty(d, ok);
+  // في الاستيراد: اسم عميل/مورد جديد يُكوّد تلقائياً في قاعدة البيانات ضمن نفس الحساب الرئيسي (نوع المورد/العميل في الدليل)
+  const autoParty = (kind, name, code) => {
+    name = String(name || '').trim(); const a = acc(code);
+    if (!name || !a || code === SYS.customers || code === SYS.suppliers) return false;
+    if (kind === 's') { if (db.suppliers.some(x => x.name === name && x.category === a.name)) return true; db.suppliers.push({ id: genId(), code: autoNo('suppliers', 'code'), name, category: a.name, phone: '', city: '' }); }
+    else { if (db.customers.some(x => x.name === name && x.category === a.name)) return true; db.customers.push({ id: genId(), code: autoNo('customers', 'code'), name, category: a.name, phone: '', city: '', limit: 0 }); }
+    cache = {}; (autoParty.made ||= []).push(`${name} — ${a.name}`); return true;
+  };
+  const partyCheck = d => { if (!d.account && d.party) d.account = inferAcc(d.party);
+    if (importing && d.party) { const c0 = accCode(d.account), k0 = partyKind(c0); fixParty(d, partyOpts(d.account)); if ((k0 === 'c' || k0 === 's') && !partyOpts(d.account).includes(d.party)) autoParty(k0, d.party, c0); } const code = accCode(d.account), k = partyKind(code), ok = partyOpts(d.account); fixParty(d, ok);
     if (!code) return 'اختر اسم الحساب';
     if (k === 'c' && !ok.includes(d.party)) return `اختر العميل من عملاء "${acc(code)?.name}"`;
     if (k === 's' && !ok.includes(d.party)) return `اختر المورد من موردي "${acc(code)?.name}"`;
@@ -879,7 +888,13 @@
   const suppKind = accV => { const n = acc(accCode(accV))?.name || ''; return !n ? '' : /محاصيل|بضاع|نقد/.test(n) ? 'goods' : 'service'; };
   const defaultExpFor = accV => { const n = acc(accCode(accV))?.name || '';
     const c = /عمال/.test(n) ? laborAcc('تشغيلية') : /براد|مبرد/.test(n) ? leafByName(SYS.expenses, 'إيجار شاحنات مبردة تشغيلية') : /معدات/.test(n) ? leafByName(SYS.expenses, 'إيجار معدات تشغيلية') : /سيارات/.test(n) ? leafByName(SYS.expenses, 'إيجار سيارات تشغيلية') : '';
-    return c && acc(c) ? accLabel(acc(c)) : ''; };
+    if (c && acc(c)) return accLabel(acc(c));
+    // نوع مورد جديد: أقرب حساب مصروف في الاسم (مثلاً "مورد نقل" ← مصروفات نقل)، وإلا مصروفات نثرية
+    const ws = normName(n).split(/\s+/).filter(w => w.length > 2 && !/^(مورد|موردين|موردو|الموردون|مزارع|المزارع|محطة|المحطة)$/.test(w));
+    const exp = leafAccounts().filter(a => a.code.startsWith(SYS.expenses));
+    let best = null, bs = 0; exp.forEach(a => { const sc = normName(a.name).split(/\s+/).filter(w => ws.includes(w)).length; if (sc > bs) { bs = sc; best = a; } });
+    best ||= exp.find(a => normName(a.name) === normName('مصروفات نثرية'));
+    return best ? accLabel(best) : ''; };
   const partyLabel = (name, accV) => { const k = partyKind(accCode(accV)); return k === 's' ? `الرصيد المستحق: ${money(suppBal(name))}` : k === 'c' ? `رصيد العميل: ${money(custBal(name))}` : ''; };
   const partyName = r => r.party && r.party !== 'أخرى' ? r.party : r.beneficiary || acc(accCode(r.account))?.name || r.party || '';
   const bankFields = (side, who, statuses = CHQ_IN, withBen = true) => [
@@ -1286,7 +1301,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           if (dup && !ask(`يوجد استحقاق للمورد ${d.party} عن نفس الفترة (${dup.no}). متابعة؟`)) return 'تم الإلغاء';
         }
         if (!(+d.amount > 0)) return 'اكتب المبلغ';
-        if (newSupp) { db.suppliers.push({ id: genId(), code: autoNo('suppliers', 'code'), name: newSupp.name, category: newSupp.category, phone: '', city: '' }); cache = {};
+        if (newSupp) { autoParty('s', newSupp.name, code);
           if (!importing) setTimeout(() => toast(`تم تكويد المورد "${newSupp.name}" في ${newSupp.category}`, 4000), 300); }
       } },
 
@@ -1325,6 +1340,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         if (!accCode(d.sacc) && d.supplier) { const c = suppAcc(d.supplier); if (acc(c)) d.sacc = accLabel(acc(c)); }
         const code = accCode(d.sacc); if (!code) return 'اختر اسم الحساب (فئة المورد)';
         fixParty({ get party() { return d.supplier; }, set party(x) { d.supplier = x; } }, partyOpts(d.sacc));
+        if (!partyOpts(d.sacc).includes(d.supplier) && importing) autoParty('s', d.supplier, code);
         if (!partyOpts(d.sacc).includes(d.supplier)) return `اختر المورد من موردي "${acc(code)?.name}"`;
         if (suppKind(d.sacc) === 'goods') {
           if (!accCode(d.store)) { const x = [d.account, d.expAcc].find(v => accCode(v) && isInvAcc(accCode(v))); if (x) d.store = x; }
@@ -1616,14 +1632,14 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     { title: 'دليل الحسابات', icon: 'list', items: ['accounts', 'openingBalances', 'journal', 'ledger',
       { title: 'التقارير المالية', icon: 'ledger', items: () => { try { return [...Object.keys(STATEMENTS).map(k => 'st/' + k), 'reports', ...REPORTS.filter(r => r.group === 'التقارير المالية').map(r => 'rep/' + r.id), 'rep/tb', 'rep/daybook']; } catch { return ['reports']; } } }] },
     { title: 'إدارة الخزينة والبنوك', icon: 'cash', items: [
-      { title: 'الخزائن', icon: 'cash', items: () => [...db.cashboxes.filter(b => !isBankBox(b)).sort((a, b) => String(a.code).localeCompare(String(b.code))).map(b => 'box/' + b.id), 'receipts', 'payments', 'boxTransfers'] },
+      { title: 'الخزائن', icon: 'cash', items: () => [...db.cashboxes.filter(b => !isBankBox(b)).sort((a, b) => String(a.code).localeCompare(String(b.code))).map(b => 'box/' + b.id), 'receipts', 'payments', 'boxTransfers', 'rep/boxRep'] },
       { title: 'البنوك', icon: 'bank', items: () => [...db.cashboxes.filter(isBankBox).sort((a, b) => String(a.code).localeCompare(String(b.code))).map(b => 'box/' + b.id), 'bankMoves', 'rep/chqCollect', 'rep/chqDue'] },
       'cashboxes'] },
     { title: 'إدارة الحسابات', icon: 'ledger', items: [
-      { title: 'الموردين', icon: 'truck', items: () => [...leafUnder(SYS.suppliers).map(a => 'acct/' + a.code), 'supplierAccruals', 'rep/apaging', 'rep/suppAccr', 'rep/purSupp', 'rep/purCat'] },
-      { title: 'العملاء', icon: 'users', items: () => [...leafUnder(SYS.customers).map(a => 'acct/' + a.code), 'rep/araging', 'rep/salesCust', 'rep/salesCat', 'rep/partybal'] },
+      { title: 'الموردين', icon: 'truck', items: () => [...leafUnder(SYS.suppliers).map(a => 'acct/' + a.code), 'supplierAccruals', 'rep/suppRep', 'rep/apaging', 'rep/suppAccr', 'rep/purSupp', 'rep/purCat'] },
+      { title: 'العملاء', icon: 'users', items: () => [...leafUnder(SYS.customers).map(a => 'acct/' + a.code), 'rep/custRep', 'rep/araging', 'rep/salesCust', 'rep/salesCat', 'rep/partybal'] },
       'expenseOrders', 'supplierPayReqs',
-      { title: 'التقارير المحاسبية', icon: 'trend', items: ['rep/treasuryDaily', 'rep/cashflow', 'bankMoves', 'stockBalances', 'rep/stkValue', 'rep/payrollRep', 'rep/apaging', 'rep/araging', 'rep/expgroups', 'rep/payParties', 'rep/monthly'] }] },
+      { title: 'التقارير المحاسبية', icon: 'trend', items: ['rep/boxRep', 'rep/suppRep', 'rep/custRep', 'rep/expRep', 'rep/revRep', 'rep/treasuryDaily', 'rep/cashflow', 'bankMoves', 'stockBalances', 'rep/stkValue', 'rep/payrollRep', 'rep/apaging', 'rep/araging', 'rep/expgroups', 'rep/payParties', 'rep/monthly'] }] },
     { title: 'إدارة التكاليف', icon: 'trend', items: ['rep/costRep', 'costCenters', 'crops', 'stockOut'] },
     { title: 'إدارة شئون العاملين', icon: 'users', items: ['attendance', 'payroll', 'leaves', 'rep/payrollRep', 'rep/attRep', 'rep/deptRep'] },
     { title: 'إدارة شئون العمالة', icon: 'hardhat', items: ['dailyLabor', 'advances', 'rep/laborRep'] },
@@ -3385,6 +3401,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         <section class="auth-panel">
           ${form}
           <div class="auth-status"><i class="online ${store.status === 'saved' ? 'ok' : store.mode === 'local' ? 'local' : ''}"></i>${store.mode === 'cloud' ? 'متصل بقاعدة البيانات السحابية' : 'قاعدة بيانات محلية في هذا المتصفح'}</div>
+          <div class="auth-ver">الإصدار ${APP_VERSION}</div>
         </section>
       </div>`;
 
@@ -3822,6 +3839,37 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // ----- تحويل القيم -----
   const pad = n => String(n).padStart(2, '0');
   const isoOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  // حساب غير موجود في الدليل أثناء الاستيراد: يُكوَّد تلقائياً داخل مجموعته (أطول كود أب موجود، أو مجموعة أقرب حساب مشابه في الاسم)
+  let planAccs = null;
+  function planAccount(v, opts) {
+    if (!planAccs) return null;
+    const accOpts = opts.filter(([ov]) => /^\d+\s-\s/.test(ov) && acc(accCode(ov)));
+    if (!accOpts.length || accOpts.length < opts.length / 2) return null;
+    let code = '', name = String(v).trim();
+    const m = name.match(/^(\d+)\s*-\s*(.+)$/); if (m) { code = m[1]; name = m[2].trim(); }
+    if (!name || /^\d+$/.test(name)) return null;
+    const same = planAccs.find(a => normAr(a.name) === normAr(name)); if (same) return accLabel(same);
+    if (db.accounts.some(a => normAr(a.name) === normAr(name)) || (code && acc(code))) return null;
+    let parent = null;
+    if (code) {
+      const pre = []; for (let i = code.length - 1; i > 0; i--) if (acc(code.slice(0, i))) pre.push(code.slice(0, i));
+      parent = pre.find(x => hasChildren(x)) || pre[0] || null; if (!parent) return null;
+    }
+    else {
+      const words = x => normAr(x).split(/\s+/).filter(w => w.length > 2);
+      const nw = words(name); let best = null, bs = 0;
+      accOpts.forEach(([ov]) => { const a = acc(accCode(ov)); const sc = words(a.name).filter(w => nw.includes(w)).length; if (sc > bs) { bs = sc; best = a; } });
+      if (best) parent = best.parent;
+      else { const freq = {}; accOpts.forEach(([ov]) => { const pp = acc(accCode(ov)).parent; if (pp) freq[pp] = (freq[pp] || 0) + 1; }); parent = Object.keys(freq).sort((a, b) => freq[b] - freq[a])[0] || null; }
+      if (!parent) return null;
+      code = suggestCode(parent);
+    }
+    const na = { id: genId(), code, name, parent, nature: acc(parent)?.nature || '', balance: 0 };
+    db.accounts.push(na); planAccs.push(na); cache = {};
+    return accLabel(na);
+  }
+  const errKind = m => /غير موجود في قائمة|غير موجود|ليس من|لا يتبع/.test(m) ? 'اسم/حساب غير موجود' : /مكرر|موجود من قبل/.test(m) ? 'تكرار' : /فارغة|ناقصة|مطلوب|اختر/.test(m) ? 'بيانات ناقصة'
+    : /تاريخ|رقماً|صيغة/.test(m) ? 'تنسيق خاطئ' : /صلاحية/.test(m) ? 'صلاحية' : /رصيد|يتجاوز|أكبر|أقل|مدين|دائن|إجمالي|كمية/.test(m) ? 'مبلغ/رصيد' : /فترة|مدة/.test(m) ? 'الفترة' : 'تحقق';
   function convert(c, raw) {
     if (raw instanceof Date) return c.input === 'month' ? isoOf(raw).slice(0, 7) : isoOf(raw);
     const v = AR_DIGITS(raw ?? '').trim();
@@ -3845,7 +3893,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       const nv = normAr(v), nameOf = x => normAr(String(x).replace(/^\d+\s-\s/, ''));
       const hit = opts.find(([ov, ol]) => ov === v || ol === v) || opts.find(([ov]) => /^\d+\s-\s/.test(ov) && accCode(ov) === accCode(v))
         || opts.find(([ov, ol]) => normAr(ov) === nv || normAr(ol) === nv) || opts.find(([ov, ol]) => nameOf(ov) === nameOf(v) || nameOf(ol) === nameOf(v));
-      if (!hit) throw new Error(`"${v}" غير موجود في قائمة "${c.label}"`);
+      if (!hit) { const made = planAccount(v, opts); if (made) return made; throw new Error(`"${v}" غير موجود في قائمة "${c.label}"`); }
       return hit[0];
     }
     return v;
@@ -3864,8 +3912,10 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const missingCols = fields.filter(c => !c.optional && !['no', 'code'].includes(c.key) && colIdx[c.key] < 0 && !(def.defaults && c.key in (def.defaults() || {})));
     const keyIdx = def.key ? colIdx[def.key] : -1;
     const seen = new Set();
+    planAccs = [];
+    const whoIdx = ['party', 'supplier', 'customer', 'beneficiary', 'payee', 'name'].map(k => colIdx[k]).filter(i => i >= 0);
     const rows = sheet.slice(1).map((r, i) => {
-      const out = { line: i + 2, data: {}, status: 'new', msg: '' };
+      const out = { line: i + 2, data: {}, status: 'new', msg: '', who: String(whoIdx.map(j => r[j]).find(x => x != null && String(x).trim() !== '') ?? '').trim() };
       try {
         for (const c of fields) if (colIdx[c.key] >= 0) out.data[c.key] = convert(c, r[colIdx[c.key]]);
         const keyVal = keyIdx >= 0 ? out.data[def.key] : '';
@@ -3888,14 +3938,16 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       } catch (e) { out.status = 'error'; out.msg = e.message; }
       return out;
     });
-    const made = def.lineImport ? simulateGroups(t, def, rows, preset) : null;
-    return { rows, made, unknown: (sheet[0] || []).filter((h, i) => h !== '' && !Object.values(colIdx).includes(i)), missingCols };
+    let made = null, newAccs = [];
+    try { made = def.lineImport ? simulateGroups(t, def, rows, preset) : null; }
+    finally { const pl = planAccs; planAccs = null; db.accounts = db.accounts.filter(a => !pl.includes(a)); cache = {}; newAccs = pl; }
+    return { rows, made, newAccs, unknown: (sheet[0] || []).filter((h, i) => h !== '' && !Object.values(colIdx).includes(i)), missingCols };
   }
   // نفس خطوات التنفيذ على نسخة مؤقتة: تظهر أخطاء كل مستند (العميل، الصنف، إجمالي مدين…) في المعاينة، ثم تُستعاد البيانات كما كانت
   function simulateGroups(t, def, rows, preset) {
     const made = { cust: [], items: [], types: [] };
-    const bc = db.customers, bs = db.salesItems, bt = db[t], wasImp = importing;
-    db.customers = bc.slice(); db.salesItems = bs.map(x => ({ ...x })); db[t] = bt.slice(); importing = true; cache = {};
+    const bc = db.customers, bsp = db.suppliers, bs = db.salesItems, bt = db[t], wasImp = importing;
+    db.customers = bc.slice(); db.suppliers = bsp.slice(); db.salesItems = bs.map(x => ({ ...x })); db[t] = bt.slice(); importing = true; cache = {};
     try {
       const groups = new Map();
       rows.forEach(r => { if (r.status === 'error') return; const k = r.data.no || '#' + r.line; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
@@ -3909,15 +3961,17 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         if (err) g.forEach(r => { r.status = 'error'; r.msg = `${data.no ? `مستند ${data.no}: ` : ''}${err}`; });
         else { db[t].push({ id: '__sim', ...data }); cache = {}; }
       }
-    } finally { db.customers = bc; db.salesItems = bs; db[t] = bt; importing = wasImp; cache = {}; }
+    } finally { db.customers = bc; db.suppliers = bsp; db.salesItems = bs; db[t] = bt; importing = wasImp; cache = {}; }
     return made;
   }
 
   // ----- التنفيذ -----
-  function runImport(t, rows, preset = {}) {
+  function runImport(t, rows, preset = {}, newAccs = []) {
     const def0 = importDef(t);
     const def = Object.keys(preset).length ? { ...def0, defaults: () => ({ ...(def0.defaults?.() || {}), ...preset }) } : def0;
-    let added = 0, updated = 0; const fails = [], made = { cust: [], items: [], types: [] };
+    let added = 0, updated = 0; const fails = [], made = { cust: [], items: [], types: [], accs: [] };
+    newAccs.forEach(na => { if (acc(na.code) || db.accounts.some(a => normAr(a.name) === normAr(na.name))) return; db.accounts.push({ ...na }); made.accs.push(accLabel(na)); });
+    if (made.accs.length) cache = {};
     importing = true;
     try {
       if (def.lineImport) {
@@ -3954,7 +4008,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         cache = {};
       }
     } finally { importing = false; }
-    if (added || updated || made.cust.length || made.items.length || made.types.length) save();
+    if (added || updated || made.cust.length || made.items.length || made.types.length || made.accs.length) save();
     renderNav(); renderPage();
     return { added, updated, fails, made };
   }
@@ -4018,6 +4072,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           <div class="summary imp-sum"><div><span>صفوف الملف</span><b>${parsed.rows.length}</b></div><div><span>جديد</span><b class="up">${cnt('new')}</b></div>
             <div><span>تحديث</span><b>${cnt('update')}</b></div><div><span>أخطاء (ستُتخطى)</span><b class="${cnt('error') ? 'down' : ''}">${cnt('error')}</b></div></div>
           ${parsed.unknown.length ? `<div class="af-note warn">أعمدة غير معروفة سيتم تجاهلها: ${parsed.unknown.map(esc).join('، ')}</div>` : ''}
+          ${parsed.newAccs?.length ? `<div class="af-note">حسابات غير موجودة في الدليل سيتم تكويدها تلقائياً داخل مجموعتها (${parsed.newAccs.length}): <small>${parsed.newAccs.slice(0, 15).map(a => `${esc(accLabel(a))} ← تحت ${esc(acc(a.parent) ? accLabel(acc(a.parent)) : a.parent)}`).join('، ')}</small></div>` : ''}
           ${(() => { const mk = parsed.made; const parts = mk ? [mk.cust.length ? `${mk.cust.length} عميل جديد` : '', mk.items.length ? `${mk.items.length} صنف جديد` : '', mk.types.length ? `${mk.types.length} نوع صنف جديد` : ''].filter(Boolean) : [];
             return parts.length ? `<div class="af-note">سيتم تكويد تلقائياً: ${parts.join('، ')}${mk.cust.length ? `<br><small>العملاء: ${mk.cust.slice(0, 12).map(esc).join('، ')}${mk.cust.length > 12 ? ' …' : ''}</small>` : ''}${mk.items.length ? `<br><small>الأصناف: ${mk.items.map(esc).join('، ')}</small>` : ''}</div>` : ''; })()}
           ${cnt('error') ? `<div class="af-note warn imp-decide"><b>يوجد ${cnt('error')} صف بها أخطاء ولن يتم استيرادها.</b> راجع السبب في عمود "سبب الخطأ" (اضغط "الأخطاء فقط").
@@ -4029,10 +4084,10 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
             return `<div class="imp-view"><button type="button" class="tab-btn ${view === 'all' ? 'on' : ''}" data-iv="all">كل الصفوف <em>${parsed.rows.length}</em></button>
               <button type="button" class="tab-btn ${view === 'err' ? 'on' : ''}" data-iv="err">الأخطاء فقط <em>${cnt('error')}</em></button></div>${pager}
           <div class="table-wrap imp-prev"><table>
-            <thead><tr><th>الصف</th><th>الحالة</th><th>سبب الخطأ</th>${fields.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead>
+            <thead><tr><th>الصف</th><th>الحالة</th><th>اسم المستفيد</th><th>نوع الخطأ</th><th>سبب الخطأ</th>${fields.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead>
             <tbody>${list.slice(page * PAGE, (page + 1) * PAGE).map(r => `<tr class="${r.status === 'error' ? 'bad' : ''}"><td class="num">${r.line}</td>
               <td>${r.status === 'new' ? '<span class="pill green">جديد</span>' : r.status === 'update' ? '<span class="pill">تحديث</span>' : '<span class="pill red">خطأ</span>'}</td>
-              <td class="err-msg">${esc(r.msg)}</td>${fields.map(c => `<td>${esc(r.data[c.key] ?? '')}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${fields.length + 3}" class="hint">لا توجد صفوف</td></tr>`}</tbody>
+              <td>${esc(r.who || '')}</td><td>${r.status === 'error' ? `<span class="pill red">${errKind(r.msg)}</span>` : ''}</td><td class="err-msg">${esc(r.msg)}</td>${fields.map(c => `<td>${esc(r.data[c.key] ?? '')}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${fields.length + 5}" class="hint">لا توجد صفوف</td></tr>`}</tbody>
           </table></div>${pager}`; })()}` : `
           <div class="imp-help"><p>1. نزّل النموذج وافتحه في Excel واملأ البيانات (يمكن لصق بيانات من برنامجك القديم).</p>
           <p>2. اختر الملف — ستظهر معاينة لكل صف قبل الحفظ، مع توضيح الأخطاء.</p>
@@ -4043,8 +4098,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       $$('[data-iv]', body).forEach(b => b.onclick = () => { view = b.dataset.iv; page = 0; draw(); });
       $$('[data-ipg]', body).forEach(b => b.onclick = () => { page = +b.dataset.ipg; draw(); body.querySelector('.imp-prev')?.scrollTo(0, 0); });
       const ig = $('#impIgnore'); if (ig) ig.onchange = () => { ignoreErr = ig.checked; $('#saveBtn').disabled = !canRun(); };
-      $('#impErrXlsx') && ($('#impErrXlsx').onclick = () => exportGrid(`أخطاء استيراد ${importDef(t).title}`, ['الصف', 'سبب الخطأ', ...fields.map(c => c.label)],
-        parsed.rows.filter(r => r.status === 'error').map(r => [r.line, r.msg, ...fields.map(c => r.data[c.key] ?? '')])));
+      $('#impErrXlsx') && ($('#impErrXlsx').onclick = () => exportGrid(`أخطاء استيراد ${importDef(t).title}`, ['الصف', 'اسم المستفيد', 'نوع الخطأ', 'سبب الخطأ', ...fields.map(c => c.label)],
+        parsed.rows.filter(r => r.status === 'error').map(r => [r.line, r.who || '', errKind(r.msg), r.msg, ...fields.map(c => r.data[c.key] ?? '')])));
       if (sheet) $('#impMode').value = sheet.mode || 'add';
       $('#impTpl').onclick = () => downloadTemplate(t, presetFor(t), tplTitle);
       $('#impFile').onchange = async e => {
@@ -4067,14 +4122,15 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     modal.classList.add('open'); modal.setAttribute('aria-hidden', 'false');
     onSubmit = () => {
       if (!parsed) return false;
-      const res = runImport(t, parsed.rows, presetFor(t));
+      autoParty.made = [];
+      const res = runImport(t, parsed.rows, presetFor(t), parsed.newAccs || []);
       form.classList.add('info');
       $('#modalTitle').textContent = 'نتيجة الاستيراد';
       body.innerHTML = `<div class="summary imp-sum"><div><span>تمت الإضافة</span><b class="up">${res.added}</b></div><div><span>تم التحديث</span><b>${res.updated}</b></div>
         <div><span>تم التخطي</span><b class="${res.fails.length ? 'down' : ''}">${res.fails.length}</b></div><div><span>الجدول</span><b>${esc(importDef(t).title)}</b></div></div>
-        ${res.fails.length ? `<div class="table-wrap imp-prev"><table><thead><tr><th>الصف</th><th>السبب</th></tr></thead><tbody>${res.fails.map(f => `<tr class="bad"><td class="num">${f.line}</td><td class="err-msg">${esc(f.msg)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="af-note">تم استيراد كل الصفوف بنجاح.</div>'}`;
+        ${res.fails.length ? `<div class="table-wrap imp-prev"><table><thead><tr><th>الصف</th><th>اسم المستفيد</th><th>نوع الخطأ</th><th>السبب</th></tr></thead><tbody>${res.fails.map(f => `<tr class="bad"><td class="num">${f.line}</td><td>${esc(f.who || f.data?.party || f.data?.supplier || f.data?.customer || f.data?.name || '—')}</td><td><span class="pill red">${errKind(f.msg || '')}</span></td><td class="err-msg">${esc(f.msg)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="af-note">تم استيراد كل الصفوف بنجاح.</div>'}`;
       $('#saveBtn').textContent = 'حفظ'; $('#saveBtn').disabled = false;
-      const mk = res.made || {}, extra = [mk.cust?.length ? `${mk.cust.length} عميل جديد` : '', mk.items?.length ? `${mk.items.length} صنف جديد` : '', mk.types?.length ? `${mk.types.length} نوع صنف جديد` : ''].filter(Boolean);
+      const mk = res.made || {}, extra = [mk.cust?.length ? `${mk.cust.length} عميل جديد` : '', mk.accs?.length ? `${mk.accs.length} حساب جديد في الدليل` : '', mk.items?.length ? `${mk.items.length} صنف جديد` : '', mk.types?.length ? `${mk.types.length} نوع صنف جديد` : '', autoParty.made?.length ? `${autoParty.made.length} مورد/عميل جديد في حسابه` : ''].filter(Boolean);
       toast(`استيراد: ${res.added} جديد، ${res.updated} تحديث، ${res.fails.length} متخطى${extra.length ? ` — وتم تكويد ${extra.join('، ')}` : ''}`, 6000);
       return false;
     };
@@ -4423,6 +4479,125 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       cols: [col('النوع'), col('التصنيف'), col('الاسم'), col('الرصيد', M$)],
       rows: [...db.customers.map(c => ['عميل', c.category || '', c.name, custBal(c.name)]), ...db.suppliers.map(s => ['مورد', s.category || '', s.name, suppBal(s.name)])]
         .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1], 'ar')) }) },
+    // ===== تقارير العملاء / الموردين / الخزينة والبنوك / المصروفات والإيرادات: تفصيلي وإجمالي وحسب الفترة =====
+    ...(() => {
+      const PM = [['acc', 'إجمالي حسب الحساب'], ['sum', 'إجمالي بالاسم'], ['detail', 'تفصيلي (كشف حساب)']];
+      const partyRep = (kind) => {
+        const C = kind === 'c', root = C ? SYS.customers : SYS.suppliers, recs = () => C ? db.customers : db.suppliers;
+        const accOf = (doc, name) => { const d = accCode(doc.account || doc.sacc || ''); return d && d.startsWith(root) && d !== root ? d : (C ? custAcc(name) : suppAcc(name)); };
+        // الحركات بطبيعة الحساب: العميل مدين (+ مدين)، المورد دائن (+ دائن)
+        const moves = () => memo('pmv:' + kind, () => { const out = []; const P = (r, src, name, code, dr, cr, desc) => (dr || cr) && out.push({ date: r.date || '', no: r.no || '', src, name, code, dr: +dr || 0, cr: +cr || 0, desc: desc || r.desc || '' });
+          if (C) {
+            eff('salesInvoices').forEach(r => P(r, 'فاتورة مبيعات', r.customer, accOf(r, r.customer), invTotal(r), 0, `فاتورة مبيعات ${r.no}`));
+            eff('salesReturns').forEach(r => P(r, 'مردودات مبيعات', r.customer, accOf(r, r.customer), 0, r.amount, `مردودات ${r.no}`));
+            eff('receipts').filter(r => isPartyDoc(r, 'c') && isCustomer(r.party)).forEach(r => P(r, 'سند قبض', r.party, accOf(r, r.party), 0, r.amount));
+          } else {
+            eff('purchaseInvoices').forEach(r => P(r, 'فاتورة مشتريات', r.supplier, accOf(r, r.supplier), 0, r.amount, `فاتورة مشتريات ${r.docNo || r.no}`));
+            eff('stockIn').filter(r => r.supplier).forEach(r => P(r, 'إذن إضافة', r.supplier, suppAcc(r.supplier), 0, docTotals(r).net, `إذن إضافة ${r.no}`));
+            eff('supplierAccruals').forEach(r => P(r, r.store ? 'استلام من مورد' : 'استحقاق مورد', r.party, accOf(r, r.party), 0, r.amount, `${r.no}${periodText(r) ? ' — ' + periodText(r) : ''}`));
+            eff('purchaseReturns').forEach(r => P(r, 'مرتجع مشتريات', r.supplier, suppAcc(r.supplier), r.amount, 0, `مرتجع ${r.no}`));
+            eff('payments').filter(r => isPartyDoc(r, 's') && isSupplier(r.party)).forEach(r => P(r, 'سند صرف', r.party, accOf(r, r.party), r.amount, 0));
+          }
+          eff('openingBalances').filter(r => r.otype === OPEN_TYPES[C ? 2 : 3] && r.party).forEach(r => P(r, 'رصيد افتتاحي', r.party, r.pacc || (C ? custAcc(r.party) : suppAcc(r.party)), obDr(r), obCr(r), 'رصيد افتتاحي'));
+          return out.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no))); });
+        const sgn = m => C ? m.dr - m.cr : m.cr - m.dr;
+        const accOpts = () => childrenOf(root).map(a => [a.code, a.name]);
+        return { id: C ? 'custRep' : 'suppRep', group: 'التقارير المحاسبية', title: C ? 'تقارير العملاء (تفصيلي / إجمالي / حسب الفترة)' : 'تقارير الموردين (تفصيلي / إجمالي / حسب الفترة)', need: C ? 'customers' : 'suppliers',
+          modes: PM, defaults: () => ({ mode: 'acc', acc: '', party: '' }),
+          filterUI: F => [['acc', C ? 'نوع العميل (الحساب)' : 'نوع المورد (الحساب)', accOpts(), C ? 'كل العملاء' : 'كل الموردين'],
+            ['party', C ? 'العميل' : 'المورد', [...new Set(recs().filter(x => !F.acc || recAcc(root, x) === F.acc).map(x => x.name))].sort((a, b) => a.localeCompare(b, 'ar')), '— الكل —']],
+          onFilter: (F, k) => { if (k === 'acc') F.party = ''; },
+          run: (f, t, F) => {
+            const ok = m => (!F.acc || m.code === F.acc) && (!F.party || m.name === F.party);
+            const list = moves().filter(ok);
+            // الرصيد الافتتاحي المسجل في قاعدة البيانات (غير المرحّل كمستند)
+            const stat = new Map(); recs().forEach(x => { const code = recAcc(root, x), v = C ? custOpen(x) : suppOpen(x); if (!v || !ok({ code, name: x.name })) return; stat.set(x.name + '|' + code, (stat.get(x.name + '|' + code) || 0) + v); });
+            const keyOf = m => F.mode === 'acc' ? m.code : m.name + '|' + m.code;
+            const agg = new Map(); const A = k => agg.get(k) || (agg.set(k, { o: 0, d: 0, c: 0 }), agg.get(k));
+            stat.forEach((v, k) => { A(F.mode === 'acc' ? k.split('|')[1] : k).o += v; });
+            list.forEach(m => { const x = A(keyOf(m)); if (f && String(m.date) < f) x.o += sgn(m); else if (!t || String(m.date) <= t) { x.d += m.dr; x.c += m.cr; } });
+            const cl = x => x.o + (C ? x.d - x.c : x.c - x.d);
+            const nz = x => Math.abs(x.o) > 0.005 || x.d || x.c;
+            const head = [col('رصيد أول الفترة', M$), col('مدين', M$), col('دائن', M$), col('رصيد آخر الفترة', M$)];
+            if (F.mode === 'acc') {
+              const rows = accOpts().map(([code, name]) => { const x = agg.get(code) || { o: 0, d: 0, c: 0 }; return [code, name, recs().filter(r => recAcc(root, r) === code).length, x.o, x.d, x.c, cl(x)]; }).filter(r => !F.acc || r[0] === F.acc);
+              return { cols: [col('الكود'), col('الحساب'), col('العدد', N$), ...head], rows, note: C ? 'إجمالي كل حساب من حسابات العملاء' : 'إجمالي كل حساب من حسابات الموردين' };
+            }
+            if (F.mode === 'sum') {
+              const rows = [...agg].filter(([, x]) => nz(x)).map(([k, x]) => { const [n, code] = k.split('|'); return [n, acc(code)?.name || code, x.o, x.d, x.c, cl(x)]; })
+                .sort((a, b) => a[1].localeCompare(b[1], 'ar') || a[0].localeCompare(b[0], 'ar'));
+              return { cols: [col(C ? 'العميل' : 'المورد'), col('الحساب'), ...head], rows };
+            }
+            // تفصيلي: كشف حساب لكل اسم يبدأ برصيد أول الفترة ثم الحركات برصيد متحرك
+            const rows = [];
+            [...agg].filter(([, x]) => nz(x)).sort((a, b) => a[0].localeCompare(b[0], 'ar')).forEach(([k, x]) => {
+              const [n, code] = k.split('|'); let bal = x.o;
+              rows.push({ cls: 'section', cells: ['', '', `${n} — ${acc(code)?.name || code}`, 'رصيد أول الفترة', '', '', bal] });
+              list.filter(m => m.name === n && m.code === code && (!f || String(m.date) >= f) && (!t || String(m.date) <= t)).forEach(m => { bal += sgn(m); rows.push([m.date, m.no, m.src, m.desc, m.dr, m.cr, bal]); });
+              rows.push({ cls: 'total', cells: ['', '', '', 'الإجمالي / الرصيد', x.d, x.c, cl(x)] });
+            });
+            return { cols: [col('التاريخ'), col('رقم المستند'), col('النوع'), col('البيان'), col('مدين', M$), col('دائن', M$), col('الرصيد', M$, { noSum: true })], rows };
+          } };
+      };
+      // الخزائن والبنوك: من قيود اليومية على حساب كل خزينة / بنك
+      const boxRep = { id: 'boxRep', group: 'التقارير المحاسبية', title: 'تقارير الخزينة والبنوك (تفصيلي / إجمالي / حسب الفترة)', need: 'cashboxes',
+        modes: [['acc', 'إجمالي لكل خزينة / بنك'], ['sum', 'إجمالي حسب الحساب المقابل'], ['detail', 'تفصيلي (حركة برصيد متحرك)']], defaults: () => ({ mode: 'acc', btype: '', box: '' }),
+        filterUI: F => [['btype', 'النوع', [['خزينة', 'الخزائن'], ['بنك', 'البنوك']], 'الخزائن والبنوك'], ['box', 'الخزينة / البنك', db.cashboxes.filter(b => !F.btype || (F.btype === 'بنك') === isBankBox(b)).map(b => b.name), '— الكل —']],
+        onFilter: (F, k) => { if (k === 'btype') F.box = ''; },
+        run: (f, t, F) => {
+          const boxes = db.cashboxes.filter(b => b.accountNo && (!F.btype || (F.btype === 'بنك') === isBankBox(b)) && (!F.box || b.name === F.box));
+          const nm = c => acc(c)?.name || c;
+          const head = [col('رصيد أول الفترة', M$), col('مقبوضات (مدين)', M$), col('مدفوعات (دائن)', M$), col('رصيد آخر الفترة', M$)];
+          const stat = b => { const a = acc(b.accountNo); return a ? +a.balance : 0; };
+          if (F.mode === 'acc') {
+            const mv = mvBetween(f, t), before = mvBefore(f);
+            return { cols: [col('الخزينة / البنك'), col('النوع'), col('الحساب'), ...head], rows: boxes.map(b => { const o = stat(b) + (before[b.accountNo]?.dr || 0) - (before[b.accountNo]?.cr || 0), d = mv[b.accountNo]?.dr || 0, c = mv[b.accountNo]?.cr || 0;
+              return [b.name, isBankBox(b) ? 'بنك' : 'خزينة', b.accountNo, o, d, c, o + d - c]; }) };
+          }
+          const rows = [];
+          boxes.forEach(b => {
+            const ents = glEntries().filter(e => e.lines.some(l => l.acc === b.accountNo)).slice().sort((x, y) => String(x.date).localeCompare(String(y.date)) || String(x.no).localeCompare(String(y.no)));
+            let o = stat(b); ents.forEach(e => { if (f && String(e.date) < f) e.lines.forEach(l => { if (l.acc === b.accountNo) o += l.dr - l.cr; }); });
+            const inP = ents.filter(e => inRange(e.date, f, t));
+            if (F.mode === 'sum') {
+              const by = new Map(); inP.forEach(e => { const mine = e.lines.filter(l => l.acc === b.accountNo), other = e.lines.filter(l => l.acc !== b.accountNo);
+                mine.forEach(l => { const k = other.length === 1 ? other[0].acc : (other.find(x => (l.dr ? x.cr : x.dr))?.acc || '—'); const x = by.get(k) || { d: 0, c: 0 }; x.d += l.dr; x.c += l.cr; by.set(k, x); }); });
+              if (!by.size) return;
+              rows.push({ cls: 'section', cells: [b.name, '', '', '', ''] });
+              [...by].sort((x, y) => String(x[0]).localeCompare(String(y[0]))).forEach(([k, x]) => rows.push([b.name, k + ' - ' + nm(k), x.d, x.c, x.d - x.c]));
+              return;
+            }
+            let bal = o; const d = sum(inP, e => sum(e.lines.filter(l => l.acc === b.accountNo), l => l.dr)), c = sum(inP, e => sum(e.lines.filter(l => l.acc === b.accountNo), l => l.cr));
+            if (!inP.length && !o) return;
+            rows.push({ cls: 'section', cells: ['', '', '', b.name, 'رصيد أول الفترة', '', '', o] });
+            inP.forEach(e => e.lines.filter(l => l.acc === b.accountNo).forEach(l => { bal += l.dr - l.cr; const other = e.lines.filter(x => x.acc !== b.accountNo).map(x => nm(x.acc)).join('، ');
+              rows.push([e.date, e.no, e.src, e.desc, other, l.dr, l.cr, bal]); }));
+            rows.push({ cls: 'total', cells: ['', '', '', b.name, 'الإجمالي / الرصيد', d, c, o + d - c] });
+          });
+          if (F.mode === 'sum') return { cols: [col('الخزينة / البنك'), col('الحساب المقابل'), col('مقبوضات', M$), col('مدفوعات', M$), col('الصافي', M$)], rows };
+          return { cols: [col('التاريخ'), col('رقم المستند'), col('النوع'), col('البيان'), col('الحساب المقابل'), col('مقبوضات', M$), col('مدفوعات', M$), col('الرصيد', M$, { noSum: true })], rows };
+        } };
+      // المصروفات / الإيرادات: حسب المجموعة أو الحساب أو تفصيلي بالقيود
+      const plRep = (root, id, title) => ({ id, group: 'التقارير المحاسبية', title, need: 'reports',
+        modes: [['grp', 'إجمالي حسب المجموعة'], ['acc', 'إجمالي حسب الحساب'], ['month', 'حسب الشهر'], ['detail', 'تفصيلي (القيود)']], defaults: () => ({ mode: 'grp', grp: '', acc: '' }),
+        filterUI: F => [['grp', 'المجموعة', childrenOf(root).map(a => [a.code, accLabel(a)]), '— كل المجموعات —'],
+          ['acc', 'الحساب', [...subtree(F.grp || root)].map(acc).filter(a => a && !hasChildren(a.code)).sort(codeSort).map(a => [a.code, accLabel(a)]), '— كل الحسابات —']],
+        onFilter: (F, k) => { if (k === 'grp') F.acc = ''; },
+        run: (f, t, F) => {
+          const sg = root === '3' ? 1 : -1, base = F.acc || F.grp || root, set = subtree(base);
+          const lines = glEntries().filter(e => inRange(e.date, f, t)).flatMap(e => e.lines.filter(l => set.has(l.acc)).map(l => ({ e, l, v: sg * (l.dr - l.cr) })));
+          const withOpen = !f; const leaves = [...set].map(acc).filter(a => a && !hasChildren(a.code));
+          const valOf = codes => sum(lines.filter(x => codes.has(x.l.acc)), x => x.v) + (withOpen ? sum(leaves.filter(a => codes.has(a.code)), a => +a.balance || 0) : 0);
+          if (F.mode === 'detail') return { cols: [col('التاريخ'), col('رقم القيد'), col('المصدر'), col('البيان'), col('الحساب'), col('المبلغ', M$)],
+            rows: lines.sort((a, b) => String(a.e.date).localeCompare(String(b.e.date))).map(x => [x.e.date, x.e.no, x.e.src, x.e.desc, accLabel(acc(x.l.acc) || { code: x.l.acc, name: '' }), x.v]) };
+          if (F.mode === 'month') { const by = sumBy(lines, x => monthOf(x.e.date), x => x.v); return { cols: [col('الشهر'), col('المبلغ', M$)], rows: [...by].sort((a, b) => a[0].localeCompare(b[0])) }; }
+          const units = F.mode === 'acc' ? leaves.sort(codeSort) : (hasChildren(base) ? childrenOf(base) : [acc(base)].filter(Boolean));
+          const rows = units.map(a => [a.code, a.name, valOf(subtree(a.code))]).filter(r => Math.abs(r[2]) > 0.005);
+          const tot = sum(rows, r => r[2]);
+          return { cols: [col('الكود'), col(F.mode === 'acc' ? 'الحساب' : 'المجموعة'), col('المبلغ', M$), col('النسبة %', N$, { noSum: true })], rows: rows.map(r => [...r, tot ? +(r[2] / tot * 100).toFixed(1) : 0]) };
+        } });
+      return [boxRep, partyRep('s'), partyRep('c'), plRep('3', 'expRep', 'تقارير المصروفات (تفصيلي / إجمالي / حسب الفترة)'), plRep('4', 'revRep', 'تقارير الإيرادات (تفصيلي / إجمالي / حسب الفترة)')];
+    })(),
     // ===== الخزينة =====
     { id: 'treasuryDaily', group: 'الخزينة', title: 'حركة الخزينة اليومية', need: 'receipts', run: (f, t) => {
       const days = {}; const addD = (d, k, v) => { if (!inRange(d, f, t)) return; (days[d] ??= { r: 0, p: 0, tr: 0 })[k] += +v || 0; };
@@ -4721,18 +4896,20 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   const fmtCell = (c, v) => c.type === M$ ? money(v) : c.type === N$ ? num(v) : esc(v);
   // فلاتر وتشكيل التقارير القابلة للتشكيل — تُحفظ لكل تقرير طوال الجلسة
   function repFilters(rep) {
-    if (!rep.builder) return {};
+    if (!rep.builder && !rep.modes) return {};
     const F = (state.rFs ||= {})[rep.id] ||= rep.defaults();
-    return { ...F, ms: [...F.ms] };
+    return { ...F, ms: [...(F.ms || [])] };
   }
+  const repModesHTML = (rep, F) => `<div class="rep-builder"><div class="rb-mode" role="group" aria-label="نوع التقرير"><span>نوع التقرير:</span>
+    ${rep.modes.map(([k, l]) => `<button type="button" class="df-b ${F.mode === k ? 'on' : ''}" data-rmode="${k}">${l}</button>`).join('')}</div></div>`;
   function repFiltersHTML(rep) {
-    if (!rep.builder) return '';
+    if (!rep.builder && !rep.modes) return '';
     const F = repFilters(rep), d0 = rep.defaults();
     const sel = (k, label, opts, allLbl) => `<label class="rf"><span>${label}</span><select class="input" data-rf="${k}"><option value="">${allLbl}</option>${opts.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${v === F[k] ? 'selected' : ''}>${esc(l)}</option>`; }).join('')}</select></label>`;
     const ui = rep.filterUI(F);
     return `<div class="rep-filters">${ui.map(x => sel(...x)).join('')}
       ${ui.some(([k]) => (F[k] || '') !== (d0[k] || '')) ? '<button type="button" class="link-btn" id="rfClear">مسح الفلاتر</button>' : ''}
-    </div>${repBuilderHTML(rep, F)}`;
+    </div>${rep.builder ? repBuilderHTML(rep, F) : repModesHTML(rep, F)}`;
   }
   function repBuilderHTML(rep, F) {
     const gsel = (k, n) => `<label class="rf"><span>تجميع ${n}</span><select class="input" data-rf="${k}"><option value="">${n === 1 ? '— بدون تجميع —' : '— لا شيء —'}</option>${rep.dims.map(([v, l]) => `<option value="${v}" ${F[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
@@ -4782,7 +4959,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         </section>
       </div>`;
     $$('[data-rep]', content).forEach(b => b.onclick = () => { state.report = b.dataset.rep; renderPage(); });
-    if (rep.builder) {
+    if (rep.builder || rep.modes) {
       const RF = () => (state.rFs ||= {})[rep.id] ||= rep.defaults();
       $$('[data-rf]', content).forEach(s => s.addEventListener('change', () => { const F = RF(); F[s.dataset.rf] = s.value; rep.onFilter?.(F, s.dataset.rf);
         if (s.dataset.rf === 'g1' && !s.value) { F.g2 = ''; F.g3 = ''; } if (s.dataset.rf === 'g2' && !s.value) F.g3 = ''; renderPage(); }));
