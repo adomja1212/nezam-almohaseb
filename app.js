@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '28/11/2026 17:07 · 43a343d';
+  const APP_VERSION = '28/11/2026 17:31 · 6600301';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -1630,7 +1630,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // ---------- القائمة الجانبية ----------
   const nav = [
     { title: 'دليل الحسابات', icon: 'list', items: ['accounts', 'openingBalances', 'journal', 'ledger',
-      { title: 'التقارير المالية', icon: 'ledger', items: () => { try { return [...Object.keys(STATEMENTS).map(k => 'st/' + k), 'reports', ...REPORTS.filter(r => r.group === 'التقارير المالية').map(r => 'rep/' + r.id), 'rep/tb', 'rep/daybook']; } catch { return ['reports']; } } }] },
+      { title: 'التقارير المالية', icon: 'ledger', items: () => { try { return [...Object.keys(STATEMENTS).map(k => 'st/' + k), 'reports', ...REPORTS.filter(r => r.group === 'التقارير المالية').map(r => 'rep/' + r.id), 'rep/accRep', 'rep/tb', 'rep/daybook']; } catch { return ['reports']; } } }] },
     { title: 'إدارة الخزينة والبنوك', icon: 'cash', items: [
       { title: 'الخزائن', icon: 'cash', items: () => [...db.cashboxes.filter(b => !isBankBox(b)).sort((a, b) => String(a.code).localeCompare(String(b.code))).map(b => 'box/' + b.id), 'receipts', 'payments', 'boxTransfers', 'rep/boxRep'] },
       { title: 'البنوك', icon: 'bank', items: () => [...db.cashboxes.filter(isBankBox).sort((a, b) => String(a.code).localeCompare(String(b.code))).map(b => 'box/' + b.id), 'bankMoves', 'rep/chqCollect', 'rep/chqDue'] },
@@ -1639,7 +1639,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       { title: 'الموردين', icon: 'truck', items: () => [...leafUnder(SYS.suppliers).map(a => 'acct/' + a.code), 'supplierAccruals', 'rep/suppRep', 'rep/apaging', 'rep/suppAccr', 'rep/purSupp', 'rep/purCat'] },
       { title: 'العملاء', icon: 'users', items: () => [...leafUnder(SYS.customers).map(a => 'acct/' + a.code), 'rep/custRep', 'rep/araging', 'rep/salesCust', 'rep/salesCat', 'rep/partybal'] },
       'expenseOrders', 'supplierPayReqs',
-      { title: 'التقارير المحاسبية', icon: 'trend', items: ['rep/boxRep', 'rep/suppRep', 'rep/custRep', 'rep/expRep', 'rep/revRep', 'rep/treasuryDaily', 'rep/cashflow', 'bankMoves', 'stockBalances', 'rep/stkValue', 'rep/payrollRep', 'rep/apaging', 'rep/araging', 'rep/expgroups', 'rep/payParties', 'rep/monthly'] }] },
+      { title: 'التقارير المحاسبية', icon: 'trend', items: ['rep/accRep', 'rep/boxRep', 'rep/suppRep', 'rep/custRep', 'rep/expRep', 'rep/revRep', 'rep/treasuryDaily', 'rep/cashflow', 'bankMoves', 'stockBalances', 'rep/stkValue', 'rep/payrollRep', 'rep/apaging', 'rep/araging', 'rep/expgroups', 'rep/payParties', 'rep/monthly'] }] },
     { title: 'إدارة التكاليف', icon: 'trend', items: ['rep/costRep', 'costCenters', 'crops', 'stockOut'] },
     { title: 'إدارة شئون العاملين', icon: 'users', items: ['attendance', 'payroll', 'leaves', 'rep/payrollRep', 'rep/attRep', 'rep/deptRep'] },
     { title: 'إدارة شئون العمالة', icon: 'hardhat', items: ['dailyLabor', 'advances', 'rep/laborRep'] },
@@ -4596,7 +4596,42 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           const tot = sum(rows, r => r[2]);
           return { cols: [col('الكود'), col(F.mode === 'acc' ? 'الحساب' : 'المجموعة'), col('المبلغ', M$), col('النسبة %', N$, { noSum: true })], rows: rows.map(r => [...r, tot ? +(r[2] / tot * 100).toFixed(1) : 0]) };
         } });
-      return [boxRep, partyRep('s'), partyRep('c'), plRep('3', 'expRep', 'تقارير المصروفات (تفصيلي / إجمالي / حسب الفترة)'), plRep('4', 'revRep', 'تقارير الإيرادات (تفصيلي / إجمالي / حسب الفترة)')];
+      // تقرير الحسابات: أي حساب (رئيسي أو فرعي) — إجمالي / حسب الحسابات الفرعية / شهري / يومي / تفصيلي برصيد متحرك، لأي فترة أو شهر
+      const accRep = { id: 'accRep', group: 'التقارير المحاسبية', title: 'تقرير الحسابات (تفصيلي / إجمالي / بالفترة والشهر والتاريخ)', need: 'reports',
+        modes: [['sum', 'إجمالي'], ['leaf', 'إجمالي بالحسابات الفرعية'], ['month', 'حسب الشهر'], ['day', 'حسب التاريخ (يومي)'], ['detail', 'تفصيلي (كشف حساب)']],
+        defaults: () => ({ mode: 'sum', acc: '', month: '' }),
+        filterUI: () => [['acc', 'الحساب', db.accounts.slice().sort(codeSort).map(a => [a.code, `${'— '.repeat(Math.max(0, String(a.code).length - 1) > 3 ? 3 : Math.max(0, String(a.code).length - 1))}${accLabel(a)}`]), '— كل الحسابات —'],
+          ['month', 'الشهر', [...new Set(glEntries().map(e => monthOf(e.date)).filter(Boolean))].sort().reverse(), '— كل الشهور (حسب الفترة) —']],
+        run: (f, t, F) => {
+          if (F.month) { f = F.month + '-01'; t = F.month + '-31'; }
+          const base = F.acc, set = base ? subtree(base) : new Set(db.accounts.map(a => a.code));
+          const deb = base ? isDebitNature(base) : true;
+          const stat = codes => sum(db.accounts.filter(a => codes.has(a.code) && !hasChildren(a.code)), a => (isDebitNature(a.code) ? 1 : -1) * (+a.balance || 0));
+          const lines = []; glEntries().forEach(e => e.lines.forEach(l => { if (set.has(l.acc)) lines.push({ e, l }); }));
+          const before = codes => sum(lines.filter(x => codes.has(x.l.acc) && f && String(x.e.date) < f), x => x.l.dr - x.l.cr);
+          const inP = lines.filter(x => inRange(x.e.date, f, t)).sort((a, b) => String(a.e.date).localeCompare(String(b.e.date)) || String(a.e.no).localeCompare(String(b.e.no)));
+          const side = v => deb ? v : -v; // الرصيد بطبيعة الحساب المختار
+          const note = `${base ? accLabel(acc(base)) : 'كل الحسابات'}${F.month ? ` — شهر ${F.month}` : ''} · الرصيد ${deb ? 'مدين' : 'دائن'} بطبيعة الحساب`;
+          if (F.mode === 'sum' || F.mode === 'leaf') {
+            const units = F.mode === 'leaf' ? [...set].map(acc).filter(a => a && !hasChildren(a.code)).sort(codeSort)
+              : base ? (hasChildren(base) ? childrenOf(base) : [acc(base)]) : db.accounts.filter(a => !a.parent).sort(codeSort);
+            const rows = units.map(a => { const cs = subtree(a.code); const o = stat(cs) + before(cs); const mv = inP.filter(x => cs.has(x.l.acc)); const d = sum(mv, x => x.l.dr), c = sum(mv, x => x.l.cr), cl = o + d - c;
+              return [a.code, a.name, o > 0 ? o : 0, o < 0 ? -o : 0, d, c, cl > 0 ? cl : 0, cl < 0 ? -cl : 0]; }).filter(r => r.slice(2).some(v => Math.abs(v) > 0.005));
+            return { cols: [col('الكود'), col('الحساب'), col('أول الفترة مدين', M$), col('أول الفترة دائن', M$), col('حركة مدين', M$), col('حركة دائن', M$), col('آخر الفترة مدين', M$), col('آخر الفترة دائن', M$)], rows, note };
+          }
+          const o = stat(set) + before(set);
+          if (F.mode === 'month' || F.mode === 'day') {
+            const key = x => F.mode === 'month' ? monthOf(x.e.date) : String(x.e.date);
+            const by = new Map(); inP.forEach(x => { const k = key(x), v = by.get(k) || { d: 0, c: 0, n: new Set() }; v.d += x.l.dr; v.c += x.l.cr; v.n.add(x.e.no); by.set(k, v); });
+            let bal = side(o); const rows = [{ cls: 'section', cells: ['رصيد أول الفترة', '', '', '', '', bal] }];
+            [...by].sort((a, b) => a[0].localeCompare(b[0])).forEach(([k, v]) => { bal += side(v.d - v.c); rows.push([k, v.n.size, v.d, v.c, side(v.d - v.c), bal]); });
+            return { cols: [col(F.mode === 'month' ? 'الشهر' : 'التاريخ'), col('عدد القيود', N$), col('مدين', M$), col('دائن', M$), col('صافي الحركة', M$), col('الرصيد', M$, { noSum: true })], rows, note };
+          }
+          let bal = side(o); const rows = [{ cls: 'section', cells: ['', '', '', 'رصيد أول الفترة', '', '', '', bal] }];
+          inP.forEach(x => { bal += side(x.l.dr - x.l.cr); rows.push([x.e.date, x.e.no, x.e.src, x.e.desc, accLabel(acc(x.l.acc) || { code: x.l.acc, name: '' }), x.l.dr, x.l.cr, bal]); });
+          return { cols: [col('التاريخ'), col('رقم القيد'), col('المصدر'), col('البيان'), col('الحساب'), col('مدين', M$), col('دائن', M$), col('الرصيد', M$, { noSum: true })], rows, note };
+        } };
+      return [accRep, boxRep, partyRep('s'), partyRep('c'), plRep('3', 'expRep', 'تقارير المصروفات (تفصيلي / إجمالي / حسب الفترة)'), plRep('4', 'revRep', 'تقارير الإيرادات (تفصيلي / إجمالي / حسب الفترة)')];
     })(),
     // ===== الخزينة =====
     { id: 'treasuryDaily', group: 'الخزينة', title: 'حركة الخزينة اليومية', need: 'receipts', run: (f, t) => {
