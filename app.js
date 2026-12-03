@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 18:42 · 35ccbe8';
+  const APP_VERSION = '03/12/2026 18:49 · a77f781';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -2946,6 +2946,12 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const val = (r, k) => k === 'gross' ? payGross(r) : k === 'net' ? payNet(r) : +r[k] || 0;
     const stOf = r => r.appr && r.appr.status !== 'approved' ? (r.appr.status === 'rejected' ? 'مرفوض' : 'بانتظار الاعتماد') : r.paid || 'مستحق';
     const canW = can('payroll', 'a'), due = list.filter(r => r.paid !== 'مصروف' && (!r.appr || r.appr.status === 'approved'));
+    // عرض الشيت الأصلي بكل أعمدته (لو الشهر أُضيف من شيت Excel)
+    const SH = db.settings.sarkiCols?.[group + '|' + month], full = !!SH && state.sarkiFull !== false;
+    if (full) list.sort((a, b) => (a.sheetRow || 1e9) - (b.sheetRow || 1e9));
+    const shNum = SH ? SH.map((h, c) => { const n = normAr(h); return !skSkip(n) && !SK_INFO.some(([, , t]) => t(n)) && list.some(r => typeof r.sheet?.[c] === 'number'); }) : [];
+    // أعمدة المبالغ بفواصل الآلاف، وأعمدة البيانات (الكود / الرقم القومي / الحساب) كما هي في الشيت
+    const shCell = (v, c) => typeof v === 'number' && shNum[c] ? num(v) : esc(String(v ?? ''));
     content.innerHTML = `<div class="card"><div class="card-head"><div><h3>سركي ${esc(group)} — شهر ${esc(month)}</h3>
         <div class="sub">${list.length} موظف في الشيت${missing.length ? ` · ${missing.length} موظف في قاعدة البيانات ليس لهم سطر هذا الشهر` : ''} · قسط السلفة الطويلة يُقرأ من الشيت أو يُحسب تلقائياً من السلف السارية</div></div>
         <div class="spacer"></div>
@@ -2959,12 +2965,21 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           ${list.length ? `<button class="btn ghost" id="skSlips">🧾 سركي الموظفين (نسخة للتوقيع / نسخة الموظف)</button>` : ''}
           <button class="btn ghost" data-print-page>${icons.print}طباعة</button>
         </div></div>
-      <div class="table-wrap"><table>
+      ${SH ? `<div class="tabbar sk-tabs"><button type="button" class="${full ? 'on' : ''}" data-skview="full">📄 الشيت كما هو (${SH.filter(Boolean).length} عمود)</button><button type="button" class="${full ? '' : 'on'}" data-skview="sum">🧾 ملخص السركي</button>
+        ${full ? `<button type="button" id="skXl" class="btn ghost" style="margin-inline-start:auto">${icons.export}تصدير الشيت Excel</button>` : ''}</div>` : ''}
+      ${full ? `<div class="table-wrap sk-full"><table>
+        <thead><tr>${SH.map(h => `<th>${esc(h)}</th>`).join('')}<th>الحالة</th><th></th></tr></thead>
+        <tbody>${list.map(r => `<tr>${SH.map((h, c) => `<td class="${shNum[c] ? 'num' : ''}">${r.sheet ? shCell(r.sheet[c], c) : c === SH.findIndex(x => /اسم/.test(normAr(x))) ? esc(r.employee) : ''}</td>`).join('')}
+          <td>${pill(stOf(r))}</td><td><div class="row-actions"><button data-skslip="${r.id}" title="سركي الموظف">🧾</button>${canW ? `<button data-skedit="${r.id}" title="تعديل">${icons.edit || '✎'}</button>` : ''}</div></td></tr>`).join('')}</tbody>
+        <tfoot><tr>${SH.map((h, c) => `<td class="${shNum[c] ? 'num' : ''}">${shNum[c] ? shCell(Math.round(sum(list, r => typeof r.sheet?.[c] === 'number' ? r.sheet[c] : 0) * 100) / 100, c) : c === 0 ? 'الإجمالي' : ''}</td>`).join('')}<td></td><td></td></tr></tfoot>
+      </table></div></div>` : `<div class="table-wrap"><table>
         <thead><tr><th>#</th><th>الموظف</th>${cols.map(([, l]) => `<th class="num">${l}</th>`).join('')}<th>الحالة</th><th></th></tr></thead>
         <tbody>${list.map((r, i) => `<tr><td class="num">${i + 1}</td><td>${esc(r.employee)}</td>${cols.map(([k]) => `<td class="num">${k === 'net' ? `<b>${money(val(r, k))}</b>` : money(val(r, k))}</td>`).join('')}
           <td>${pill(stOf(r))}</td><td><div class="row-actions"><button data-skslip="${r.id}" title="سركي الموظف">🧾</button>${canW ? `<button data-skedit="${r.id}" title="تعديل">${icons.edit || '✎'}</button>` : ''}</div></td></tr>`).join('') || `<tr><td colspan="${cols.length + 4}" class="empty">لا يوجد سركي لهذا الشهر — أنشئه من قاعدة البيانات أو استورد شيت الشهر</td></tr>`}</tbody>
         ${list.length ? `<tfoot><tr><td></td><td>الإجمالي</td>${cols.map(([k]) => `<td class="num">${money(sum(list, r => val(r, k)))}</td>`).join('')}<td></td><td></td></tr></tfoot>` : ''}
-      </table></div></div>`;
+      </table></div></div>`}`;
+    $$('[data-skview]', content).forEach(b => b.onclick = () => { state.sarkiFull = b.dataset.skview === 'full'; renderPage(); });
+    $('#skXl')?.addEventListener('click', () => exportGrid(`سركي ${group} ${month}`, SH, list.map(r => r.sheet || SH.map(() => ''))));
     $('#skMonth').onchange = e => { SM[code] = e.target.value; renderPage(); };
     $$('[data-skedit]', content).forEach(b => b.onclick = () => openRecordForm('payroll', db.payroll.find(x => x.id === b.dataset.skedit)));
     $('#skAdd')?.addEventListener('click', () => openRecordForm('payroll', null, { group, month }));
@@ -3131,14 +3146,17 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           else { const rec = (db[o.st._t] || []).find(x => x.id === o.st.id); if (rec) { Object.assign(rec, data, rec.code ? {} : { code: o.code }); nUpd++; } }
         });
         cache = {};
+        // الشيت كما هو: كل الأعمدة من أول عمود لآخر عمود (العناوين مرة لكل شهر، والقيم في سطر كل موظف)
+        const nc = P.heads.length, SCK = group + '|' + month; db.settings.sarkiCols = { ...(db.settings.sarkiCols || {}), [SCK]: P.heads };
+        L.forEach((o, i) => { o.sheet = Array.from({ length: nc }, (_, c) => { const v = P.rows[i][c]; return v instanceof Date ? isoOf(v) : v ?? ''; }); o.sheetRow = i + 1; });
         L.forEach(o => {
           const box = /بنك/.test(o.info.payMethod || '') && bank ? bank : /خزين/.test(o.info.payMethod || '') && cashB ? cashB : bank || cashB;
-          const vals = { month, group, employee: o.employee, costType: staffOf(o.employee)?.costType || skCostType(o.info.dept, o.info.job), basic: o.basic, allowances: o.allowances, overtime: o.overtime, penalties: o.penalties, deductions: o.deductions, advance: o.advance, loanInst: o.loanInst, items: o.items, itemsFull: true, box, src: 'sheet' };
+          const vals = { month, group, employee: o.employee, costType: staffOf(o.employee)?.costType || skCostType(o.info.dept, o.info.job), basic: o.basic, allowances: o.allowances, overtime: o.overtime, penalties: o.penalties, deductions: o.deductions, advance: o.advance, loanInst: o.loanInst, items: o.items, itemsFull: true, box, src: 'sheet', sheet: o.sheet, sheetRow: o.sheetRow };
           const ex = db.payroll.find(p => p.month === month && p.employee === o.employee);
           if (ex) { Object.assign(ex, vals); submitForApproval('payroll', ex, true); }
           else { const rec = { id: genId(), no: autoNo('payroll', 'no'), ...vals, paid: 'مستحق' }; db.payroll.push(rec); submitForApproval('payroll', rec, true); } });
         cache = {};
-        (state.sarkiMonth ||= {})[code] = month; save(); closeModal(); renderNav(); renderPage();
+        (state.sarkiMonth ||= {})[code] = month; save({ settings: true }); closeModal(); renderNav(); renderPage();
         toast(`تم حفظ سركي ${group} — ${month}: ${L.length} موظف · قاعدة بيانات الموظفين: أُضيف ${nAdd} وحُدِّث ${nUpd}`, 8000);
       };
     };

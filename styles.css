@@ -1547,3 +1547,12 @@ tbody tr:hover td { background: #f7f9fc; }
 .sk-map > summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
 .sk-map tr.muted td { opacity: .55; }
 .sk-map select.input { min-width: 240px; padding: 4px 8px; }
+
+.sk-tabs { display: flex; gap: 6px; align-items: center; padding: 8px 12px; flex-wrap: wrap; }
+.sk-tabs > button[data-skview] { border: 1px solid var(--line, #d9dfe6); background: #fff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; font-weight: 600; }
+.sk-tabs > button[data-skview].on { background: #0b4f6c; color: #fff; border-color: #0b4f6c; }
+.sk-full { max-height: 70vh; overflow: auto; }
+.sk-full table { font-size: 12.5px; }
+.sk-full th, .sk-full td { white-space: nowrap; padding: 6px 8px; }
+.sk-full thead th { position: sticky; top: 0; z-index: 2; white-space: normal; min-width: 90px; max-width: 160px; vertical-align: bottom; background: #fff; }
+.sk-full tfoot td { position: sticky; bottom: 0; background: #f4f6fa; font-weight: 800; }
