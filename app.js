@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 20:52 · 5484357';
+  const APP_VERSION = '03/12/2026 20:57 · a9d4421';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3180,15 +3180,17 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       $('#smSave').onclick = () => {
         const bad = L.filter(o => payNet(o) < 0); if (bad.length && !confirm(`${bad.length} موظف الصافي عنده بالسالب (${bad.map(o => o.employee).slice(0, 3).join('، ')}) — متابعة؟`)) return;
         const bank = db.cashboxes.find(b => b.type === 'بنك')?.name, cashB = db.cashboxes.find(b => b.type !== 'بنك')?.name || db.cashboxes[0]?.name, t = Object.entries(STAFF).find(([, g]) => g === group)?.[0] || 'employees';
-        let nAdd = 0, nUpd = 0;
+        let nAdd = 0, nUpd = 0, nOld = 0;
         // قاعدة بيانات الموظفين من الشيت: الجديد يُضاف، والموجود يُحدَّث بأساسي الراتب والوظيفة والقسم وبياناته
         new Set(L.map(o => o.info.dept).filter(Boolean)).forEach(d => { if (!db.departments.some(x => x.name === d)) db.departments.push({ id: genId(), code: autoNo('departments', 'code'), name: d, manager: '' }); });
         L.forEach(o => {
           const I = o.info, data = { department: I.dept || o.st?.department || db.departments[0]?.name || '', job: I.job || o.st?.job || '', salary: o.basic,
             ...Object.fromEntries(['natId', 'phone', 'bank', 'location', 'sector', 'payMethod', 'insurer'].filter(k => I[k]).map(k => [k, I[k]])),
             ...(I.cc && db.costCenters.some(c => c.name === I.cc) ? { costCenter: I.cc } : I.cc ? { site: I.cc } : {}), status: /ترك|استقال|موقوف|منقطع|فصل/.test(I.state || '') ? 'موقوف' : 'نشط' };
-          if (o.isNew) { db[t].push({ id: genId(), code: o.code || autoNo(t, 'code'), name: o.employee, ...(STAFF[t] !== group ? { payGroup: group } : {}), costType: skCostType(I.dept, I.job), hireDate: month + '-01', ...data }); nAdd++; }
-          else { const rec = (db[o.st._t] || []).find(x => x.id === o.st.id); if (rec) { Object.assign(rec, data, rec.code ? {} : { code: o.code }); nUpd++; } }
+          if (o.isNew) { db[t].push({ id: genId(), code: o.code || autoNo(t, 'code'), name: o.employee, ...(STAFF[t] !== group ? { payGroup: group } : {}), costType: skCostType(I.dept, I.job), hireDate: month + '-01', ...data, sheetMonth: month }); nAdd++; }
+          // شهر أقدم من آخر شهر اتسجل (مثلاً يوليو بعد نوفمبر): بيانات الموظف تفضل من الشهر الأحدث — والسركي نفسه يتسجل عادي
+          else { const rec = (db[o.st._t] || []).find(x => x.id === o.st.id); if (rec) { if (!rec.sheetMonth || month >= rec.sheetMonth) { Object.assign(rec, data, { sheetMonth: month }); nUpd++; } else nOld++;
+            if (!rec.code && o.code) rec.code = o.code; if (rec.hireDate && rec.hireDate > month + '-01' && rec.hireDate.endsWith('-01')) rec.hireDate = month + '-01'; } }
         });
         cache = {};
         // الشيت كما هو: كل الأعمدة من أول عمود لآخر عمود (العناوين مرة لكل شهر، والقيم في سطر كل موظف)
@@ -3204,7 +3206,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         // لو شهر مستبدل: عناوين الشيت تُحذف من السطور القديمة (تبقى على أول سطر في الشيت الجديد فقط)
         db.payroll.forEach(r => { if (r.month === month && (r.group || staffOf(r.employee)?.group) === group && r.sheetHeads && r.sheetRow !== 1) delete r.sheetHeads; });
         (state.sarkiMonth ||= {})[code] = month; save(); closeModal(); renderNav(); renderPage();
-        toast(`تم حفظ سركي ${group} — ${month}: ${L.length} موظف · قاعدة بيانات الموظفين: أُضيف ${nAdd} وحُدِّث ${nUpd}`, 8000);
+        toast(`تم حفظ سركي ${group} — ${month}: ${L.length} موظف · قاعدة بيانات الموظفين: أُضيف ${nAdd} وحُدِّث ${nUpd}${nOld ? ` (و${nOld} بياناتهم محفوظة من شهر أحدث)` : ''}`, 8000);
       };
     };
     $('#smMonth').onchange = show;
