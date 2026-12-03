@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 00:30 · 3ae4597';
+  const APP_VERSION = '04/12/2026 00:42 · 4f57b39';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3094,12 +3094,17 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // عناوين شيت الشهر: محفوظة على أول سطر من الشيت (والقديم في الإعدادات)
   // تشابه اسمين: نفس الاسم بعد توحيد الحروف، أو نفس الأسماء الأولى (اسم ناقص / زائد)، أو أغلب الأسماء مشتركة، أو فرق حروف بسيط
   const nameSim = (a, b) => { a = normAr(a); b = normAr(b); if (!a || !b) return false; if (a === b) return true;
+    const lev = (x, y) => { let pr = Array.from({ length: y.length + 1 }, (_, j) => j);
+      for (let i = 1; i <= x.length; i++) { const cu = [i]; for (let j = 1; j <= y.length; j++) cu[j] = Math.min(pr[j] + 1, cu[j - 1] + 1, pr[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1)); pr = cu; } return pr[y.length]; };
+    const ratio = () => 1 - lev(a, b) / Math.max(a.length, b.length);
     const A = a.split(' '), B = b.split(' '), n = Math.min(A.length, B.length);
-    if (A[0] === B[0]) { let k = 0; while (k < n && A[k] === B[k]) k++; if (k === n || k >= 3 || (k >= 2 && n <= 3)) return true;
-      if (A.filter(x => B.includes(x)).length / n >= 0.75) return true; }
-    let pr = Array.from({ length: b.length + 1 }, (_, j) => j);
-    for (let i = 1; i <= a.length; i++) { const cu = [i]; for (let j = 1; j <= b.length; j++) cu[j] = Math.min(pr[j] + 1, cu[j - 1] + 1, pr[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); pr = cu; }
-    return 1 - pr[b.length] / Math.max(a.length, b.length) >= 0.85; };
+    // الاسم الأول واسم الأب لازم يكونوا نفس الاسم (أو فرق حرف واحد = خطأ كتابة)
+    const tok = (x, y) => x === y || (x && y && Math.min(x.length, y.length) >= 4 && lev(x, y) <= (Math.min(x.length, y.length) >= 8 ? 2 : 1));
+    if (!tok(A[0], B[0]) || n > 1 && !tok(A[1], B[1])) return false;
+    let k = 0; while (k < n && tok(A[k], B[k])) k++;
+    if (k === n || k >= 3) return true; // اسم ناقص أو زيادة في الآخر، أو أول 3 أسماء متطابقين
+    if (A.filter(x => B.includes(x)).length / n >= 0.75) return true;
+    return ratio() >= 0.9; };
   // الاسم كما هو مكتوب في شيت الشهر (لسطر سركي محفوظ من شيت)
   const rowSheetName = (r, heads) => { if (!r.sheet || !heads) return ''; const c = heads.findIndex(h => { const n = normAr(h); return /اسم|^الموظف$|^العامل$/.test(n) && !/كود/.test(n); }); return c >= 0 ? String(r.sheet[c] ?? '').replace(/\s+/g, ' ').trim() : ''; };
   const nextNCode = used => { let i = 1; while (used.has('N' + String(i).padStart(5, '0'))) i++; const c = 'N' + String(i).padStart(5, '0'); used.add(c); return c; };
@@ -3147,7 +3152,12 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       res.merged += dups.length; if (!st) res.created++;
       res.rows += g.rows.filter(r => r.employee !== name || String(r.empCode ?? '') !== code).length;
     }
+    // موظفين في القاعدة مش موجودين في أي شيت سركي (بقايا قديمة) بكود عادي: غير موجودين في أحدث شيت ← كود N
+    const rest = S.filter(x => !taken.has(x) && String(x.code ?? '').trim() && !/^N\d{5}$/.test(String(x.code).trim())).map(x => ({ x, to: nextNCode(used) }));
+    rest.forEach(({ x, to }) => res.recoded.push({ name: x.name, from: String(x.code).trim(), to }));
     if (!apply) return res;
+    rest.forEach(({ x, to }) => { const rec = db[t].find(y => y.id === x.id); if (!rec) return; rec.oldCode = String(rec.code).trim(); rec.code = to; rec.status = 'موقوف'; rec.notFound = true;
+      (db.longLoans || []).forEach(l => { if (l.employee === rec.name && String(l.empCode ?? '').trim() === rec.oldCode) l.empCode = to; }); });
     const REN = [['attendance', 'employee'], ['leaves', 'employee'], ['longLoans', 'employee'], ['maintenanceOrders', 'technician']];
     for (const { g, st, name, code, dups } of ops) {
       let rec = st && db[t].find(x => x.id === st.id);
@@ -3317,14 +3327,19 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     // الهوية = كود الموظف: نفس الكود في أي شهر = نفس الموظف (بنفس اسمه الموحد في القاعدة)، وأي كود جديد = موظف جديد
     // (لو الشيت بدون عمود كود: المطابقة بالاسم)
     const staff = allStaff(), gStaff = staff.filter(x => x.group === group), byCode = new Map(gStaff.filter(x => x.code !== '' && x.code != null).map(x => [String(x.code).trim(), x])), byName = new Map(gStaff.map(x => [normAr(x.name), x]));
+    const sheetByCode = new Map(P.rows.map(r => [txt(r, 'code'), txt(r, 'employee').replace(/\s+/g, ' ')]).filter(([c]) => c));
     const hasCode = 'code' in P.info, used = new Set(staff.map(x => normAr(x.name))), seenCode = new Map();
     const r2 = v => Math.round((+v || 0) * 100) / 100;
     return P.rows.map(r => {
       const name = txt(r, 'employee').replace(/\s+/g, ' '), code = txt(r, 'code');
       // الكود الحالي أو الكود القديم (موظف اتحول لكود N): نفس الاسم أو قريب منه = نفس الموظف، واسم مختلف تماماً = شخص آخر (تنبيه)
-      let st = null, conflict = '';
+      let st = null, conflict = '', fixCode = false;
       if (hasCode && code) { const cand = gStaff.filter(x => String(x.code ?? '').trim() === code || String(x.oldCode ?? '').trim() === code);
         st = cand.find(x => String(x.code ?? '').trim() === code && nameSim(x.name, name)) || cand.find(x => nameSim(x.name, name)) || null;
+        // الكود في القاعدة غلط (مثلاً أكواد مزاحة من استيراد قديم): الموظف بنفس الاسم ومش صاحب كوده في الشيت ده ← يتصحح كوده على كود الشيت
+        if (!st) { const free = x => { const sn = sheetByCode.get(String(x.code ?? '').trim()); return !sn || !nameSim(sn, x.name); };
+          st = gStaff.find(x => normAr(x.name) === normAr(name) && free(x)) || gStaff.find(x => nameSim(x.name, name) && free(x)) || null;
+          if (st) fixCode = true; }
         if (!st && cand.length) conflict = cand.map(x => x.name).join(' / '); }
       else st = byName.get(normAr(name));
       const dupCode = !!(code && seenCode.has(code)); if (code) seenCode.set(code, 1);
@@ -3332,7 +3347,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       let newName = name; if (!st) { if (used.has(normAr(newName))) newName = `${name} (${code || 'جديد'})`; used.add(normAr(newName)); }
       const items = P.cols.map(x => ({ n: x.n, k: x.k, f: x.f, v: r2(P.numOf(r[x.c])) })).filter(x => Math.abs(x.v) >= 0.005);
       const f = k => r2(sum(items.filter(x => x.f === k), x => x.v));
-      const o = { employee: st?.name || newName, code: code || st?.code || '', st, isNew: !st, dupCode, conflict, renamed: !!st && normAr(st.name) !== normAr(name), sheetName: name, info: Object.fromEntries(SK_INFO.map(([k]) => [k, txt(r, k)])),
+      const o = { employee: st?.name || newName, code: code || st?.code || '', st, isNew: !st, dupCode, conflict, fixCode, renamed: !!st && normAr(st.name) !== normAr(name), sheetName: name, info: Object.fromEntries(SK_INFO.map(([k]) => [k, txt(r, k)])),
         allowances: f('allowances'), overtime: f('overtime'), penalties: f('penalties'), deductions: f('deductions'), advance: f('advance'), loanInst: f('loanInst'), items, itemsFull: true };
       const gross = mv(r, 'gross'), net = mv(r, 'net');
       o.basic = r2(mv(r, 'basic') ?? (gross != null ? gross - o.allowances - o.overtime + o.penalties : +st?.salary || 0));
@@ -3368,6 +3383,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           ${P.skipped.length ? `<br><span class="hint">أعمدة أيام/ساعات للعرض فقط (ليست مبالغ): ${P.skipped.length}</span>` : ''}
           ${P.cols.some(x => x.f === 'loanInst') ? '<br>✓ عمود خصم السلف الطويلة موجود ويُقرأ من الشيت' : `<br>عمود خصم السلف الطويلة غير موجود — يُحسب تلقائياً من السلف السارية (${nAuto} موظف)`}
           ${'code' in P.info ? `<br>🔑 المطابقة بكود الموظف: ${L.length - nNew} كود موجود${L.filter(o => o.renamed).length ? ` (منهم ${L.filter(o => o.renamed).length} اسمه مختلف في الشيت — يُوحَّد على اسمه في القاعدة)` : ''} · ${nNew} كود جديد = موظف جديد` : '<br>⚠️ الشيت بدون عمود «كود الموظف» — المطابقة بالاسم'}
+          ${L.some(o => o.fixCode) ? `<br>🔧 ${L.filter(o => o.fixCode).length} موظف كوده في القاعدة مختلف عن الشيت — اتعرف بالاسم وكوده يتصحح على كود الشيت` : ''}
           ${L.some(o => o.conflict) ? `<br><b style="color:#b42318">⚠️ ${L.filter(o => o.conflict).length} كود مسجل لموظف باسم مختلف تماماً — يُعامل كشخص آخر: ${L.filter(o => o.conflict).slice(0, 5).map(o => `${esc(o.code)}: «${esc(o.sheetName)}» ≠ «${esc(o.conflict)}»`).join('، ')}</b>` : ''}
           ${L.some(o => o.dupCode) ? `<br>⚠️ ${L.filter(o => o.dupCode).length} كود مكرر في الشيت — راجعه قبل الحفظ` : ''}
           ${nNew ? `<br>${nNew} موظف جديد سيُضاف تلقائياً إلى قاعدة ${esc(group)}` : ''}
@@ -3399,7 +3415,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
             ...(I.cc && db.costCenters.some(c => c.name === I.cc) ? { costCenter: I.cc } : I.cc ? { site: I.cc } : {}), status: /ترك|استقال|موقوف|منقطع|فصل/.test(I.state || '') ? 'موقوف' : 'نشط' };
           if (o.isNew) { db[t].push({ id: genId(), code: o.code || autoNo(t, 'code'), name: o.employee, ...(STAFF[t] !== group ? { payGroup: group } : {}), costType: skCostType(I.dept, I.job), hireDate: month + '-01', ...data, sheetMonth: month }); nAdd++; }
           // شهر أقدم من آخر شهر اتسجل (مثلاً يوليو بعد نوفمبر): بيانات الموظف تفضل من الشهر الأحدث — والسركي نفسه يتسجل عادي
-          else { const rec = (db[o.st._t] || []).find(x => x.id === o.st.id); if (rec) { if (!rec.sheetMonth || month >= rec.sheetMonth) { Object.assign(rec, data, { sheetMonth: month }); nUpd++; } else nOld++;
+          else { const rec = (db[o.st._t] || []).find(x => x.id === o.st.id); if (rec && o.fixCode && o.code && (!rec.sheetMonth || month >= rec.sheetMonth)) { rec.code = o.code; delete rec.oldCode; delete rec.notFound; } if (rec) { if (!rec.sheetMonth || month >= rec.sheetMonth) { Object.assign(rec, data, { sheetMonth: month }); nUpd++; } else nOld++;
             if (!rec.code && o.code) rec.code = o.code; if (rec.hireDate && rec.hireDate > month + '-01' && rec.hireDate.endsWith('-01')) rec.hireDate = month + '-01'; } }
         });
         cache = {};
