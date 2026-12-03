@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 22:07 · 39e96f7';
+  const APP_VERSION = '03/12/2026 22:32 · 2205e66';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -107,6 +107,17 @@
       }
     }
   }
+  async function writeBatch(batch, del) {
+    for (let i = 0; ; i++) {
+      await waitSlot();
+      try { if (del) await store.cloud.delMany(batch.map(o => o.path)); else await store.cloud.setMany(batch.map(o => ({ path: o.path, body: o.body }))); pauseStep = 0; return 'ok'; }
+      catch (e) {
+        if (e?.code === 'resource_exhausted') { pauseStep = Math.min(pauseStep + 1, 6); pauseUntil = Date.now() + Math.min(60000, 2500 * 2 ** (pauseStep - 1)) + Math.random() * 1000; setSync('paused'); return 'requeue'; }
+        if (e?.code === 'unavailable' && i < 5) { await sleep(Math.min(8000, 500 * 2 ** i) + Math.random() * 500); continue; }
+        return 'split'; // خطأ في سجل ما: كل سجل يُحفظ وحده لمعرفة السبب
+      }
+    }
+  }
   async function pump() {
     if (store.pumping || !store.queue.length) return;
     store.pumping = true; setSync('saving');
@@ -115,6 +126,19 @@
       while (store.queue.length) {
         const ix = store.queue.findIndex(o => !busy.has(o.path));
         if (ix < 0) { await sleep(50); continue; }
+        // قاعدة Supabase: عدة سجلات في طلب واحد (نفس النوع: حفظ أو حذف، ومسارات مختلفة)
+        if (store.cloud.setMany && store.queue.length > 1 && !store.queue[ix].noBatch) {
+          const kind = !!store.queue[ix].del, batch = [], seenP = new Set();
+          for (let j = ix; j < store.queue.length && batch.length < 100; j++) { const o = store.queue[j]; if (o.noBatch || !!o.del !== kind || busy.has(o.path) || seenP.has(o.path)) continue; seenP.add(o.path); batch.push(o); }
+          if (batch.length > 1) {
+            const bs = new Set(batch); store.queue = store.queue.filter(o => !bs.has(o)); batch.forEach(o => { busy.add(o.path); store.inflight.set(o.path, o); });
+            let res = 'ok';
+            try { res = await writeBatch(batch, kind); } finally { batch.forEach(o => { busy.delete(o.path); if (store.inflight.get(o.path) === o) store.inflight.delete(o.path); }); }
+            if (res === 'requeue') store.queue.unshift(...batch);
+            else if (res === 'split') store.queue.unshift(...batch.map(o => ({ ...o, noBatch: true })));
+            setSync(Date.now() < pauseUntil ? 'paused' : 'saving'); continue;
+          }
+        }
         const [op] = store.queue.splice(ix, 1); busy.add(op.path); store.inflight.set(op.path, op);
         let res = 'ok';
         try { res = await writeOp(op); } finally { busy.delete(op.path); if (store.inflight.get(op.path) === op) store.inflight.delete(op.path); }
@@ -243,6 +267,9 @@
         async set(body) { const { error } = await sb.from('docs').upsert({ path: p, coll: collOf(p), body }); if (error) throw supaErr(error); docs.set(p, body); touch(p); },
         async delete() { const { error } = await sb.from('docs').delete().eq('path', p); if (error) throw supaErr(error); docs.delete(p); touch(p); },
       }),
+      // حفظ دفعة واحدة (حتى 100 سجل في طلب واحد) — استيراد شيت شهر كامل يتحفظ في ثوانٍ بدل دقائق
+      async setMany(list) { const { error } = await sb.from('docs').upsert(list.map(o => ({ path: o.path, coll: collOf(o.path), body: o.body }))); if (error) throw supaErr(error); list.forEach(o => { docs.set(o.path, o.body); touch(o.path); }); },
+      async delMany(paths) { const { error } = await sb.from('docs').delete().in('path', paths); if (error) throw supaErr(error); paths.forEach(p => { docs.delete(p); touch(p); }); },
     };
   }
   // بعد نجاح تسجيل الدخول: تحميل البيانات والاشتراك في التغييرات
@@ -1510,7 +1537,10 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       summaryBar: (rows, narrowed) => { const emps = narrowed ? new Set(rows.map(r => r.employee)) : null, L = eff('longLoans').filter(l => !emps || emps.has(l.employee)),
           ob = sum(L.filter(l => l.kind === 'رصيد افتتاحي'), l => +l.amount || 0), out = sum(L.filter(l => !l.kind || l.kind === 'منصرف'), l => +l.amount || 0), inn = sum(L.filter(loanIn), l => +l.amount || 0),
           ded = sum(eff('payroll').filter(p => +p.loanInst && (!emps || emps.has(p.employee))), p => +p.loanInst || 0);
-        return `<div class="summary"><div><span>إجمالي الأرصدة الافتتاحية</span><b>${money(ob)}</b></div><div><span>إجمالي الصرف</span><b>${money(out)}</b></div><div><span>إجمالي الرد</span><b>${money(inn)}</b></div><div><span>إجمالي الخصم من المرتبات</span><b>${money(ded)}</b></div><div><span>الرصيد الحالي${emps ? ` (${emps.size} موظف)` : ''}</span><b>${money(ob + out - inn - ded)}</b></div></div>`; },
+        return `<div class="summary"><div><span>إجمالي الأرصدة الافتتاحية</span><b>${money(ob)}</b></div><div><span>إجمالي الصرف</span><b>${money(out)}</b></div><div><span>إجمالي الرد</span><b>${money(inn)}</b></div><div><span>إجمالي الخصم من المرتبات</span><b>${money(ded)}</b></div><div><span>الرصيد الحالي${emps ? ` (${emps.size} موظف)` : ''}</span><b>${money(ob + out - inn - ded)}</b></div></div>
+          <div class="af-note" style="margin:8px 14px 0"><b>الخصم من المرتبات حسب الشهر (من شيتات السركي):</b> ${(() => { const M = {}; eff('payroll').filter(p => +p.loanInst && (!emps || emps.has(p.employee))).forEach(p => { const x = M[p.month] ||= [0, 0]; x[0] += +p.loanInst; x[1]++; });
+            const ks = Object.keys(M).sort(); return ks.length ? ks.map(k => `${esc(k)}: <b>${money(M[k][0])}</b> (${M[k][1]} موظف)`).join(' &nbsp;·&nbsp; ') : 'لا يوجد'; })()}
+            ${(() => { const c = loanSheetCheck(); return c.diffs.length ? `<div style="margin-top:6px;color:#b42318"><b>${c.diffs.length}</b> سطر سركي خصم السلف الطويلة فيه مختلف عن شيت المرتبات (${[...new Set(c.diffs.map(([p]) => p.month))].sort().join('، ')}) — <button type="button" class="btn primary" id="loanSheetFix">تصحيح من الشيتات</button></div>` : ''; })()}</div>`; },
       defaults: () => { const d = new Date(); return { kind: 'منصرف', count: 12, startMonth: isoOf(new Date(d.getFullYear(), d.getMonth() + 1, 1)).slice(0, 7), box: db.cashboxes[0]?.name }; },
       onSelect: { employee: (f, v) => { const e = staffOf(v); if (e?.group && f.namedItem('group')) f.namedItem('group').value = e.group; } },
       validate: d => {
@@ -2340,6 +2370,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     $('#bulkClear').onclick = () => { sel.clear(); renderModule(name); };
     $('#bulkDel').onclick = () => deleteMany(name, [...sel], () => sel.clear());
     $('#clearScreenBtn').onclick = () => clearScreen(name);
+    $('#loanSheetFix')?.addEventListener('click', () => { if (can('payroll', 'e')) loanSheetFix(); else denied(); });
     upd();
   }
 
@@ -3040,6 +3071,26 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
 
   // عناوين شيت الشهر: محفوظة على أول سطر من الشيت (والقديم في الإعدادات)
   const sheetHeadsOf = (group, month) => db.payroll.find(r => r.month === month && r.sheetHeads && (r.group || staffOf(r.employee)?.group) === group)?.sheetHeads || db.settings.sarkiCols?.[group + '|' + month] || null;
+  // عمود «السلف الطويلة» في شيت شهر: أي عنوان فيه سلف/قرض + طويل (بدون مسافات)، والأولوية لعمود القيمة المالية لا العدد أو الرصيد
+  const loanColOf = heads => { const hs = (heads || []).map(h => normAr(h).replace(/\s+/g, ''));
+    const c = hs.map((h, i) => [h, i]).filter(([h]) => /(سلف|قرض).*طويل|طويل.*(سلف|قرض)/.test(h) && !/رصيد|متبقي|باقي|عدد|اجمالي|مدة|مده/.test(h));
+    return (c.find(([h]) => /قيمهماليه|قيمه|خصم|مالي/.test(h)) || c[0] || [, -1])[1]; };
+  const sheetNum = v => { if (typeof v === 'number') return v; const t = String(v ?? '').replace(/[,\s٬]/g, '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)); return t && isFinite(+t) ? +t : 0; };
+  // مقارنة خصم السلف الطويلة في كل سطر سركي بقيمته في الشيت المحفوظ معه: [سطور مختلفة، شهور بدون عمود سلف طويلة]
+  function loanSheetCheck() { const diffs = [], noCol = new Set(), cols = {};
+    db.payroll.forEach(p => { if (!p.sheet) return; const g = p.group || staffOf(p.employee)?.group || '', k = g + '|' + p.month;
+      if (!(k in cols)) cols[k] = loanColOf(sheetHeadsOf(g, p.month));
+      const c = cols[k]; if (c < 0) { noCol.add(p.month); return; }
+      const v = Math.round(sheetNum(p.sheet[c]) * 100) / 100; if (Math.abs(v - (+p.loanInst || 0)) > 0.005) diffs.push([p, v]); });
+    return { diffs, noCol: [...noCol].sort() }; }
+  function loanSheetFix() { const { diffs, noCol } = loanSheetCheck();
+    diffs.forEach(([p, v]) => { const old = +p.loanInst || 0; p.loanInst = v;
+      if (Array.isArray(p.items)) { p.items = p.items.filter(x => !(x.f === 'loanInst' && /تلقائي/.test(x.n || ''))); const it = p.items.find(x => x.f === 'loanInst'); if (it) it.v = v; else if (v) p.items.push({ n: 'سلف طويلة', k: 'd', f: 'loanInst', v }); } });
+    if (diffs.length) { cache = {}; save(); }
+    const M = {}; diffs.forEach(([p]) => M[p.month] = (M[p.month] || 0) + 1);
+    toast(diffs.length ? `تم تصحيح خصم السلف الطويلة في ${diffs.length} سطر سركي من الشيتات (${Object.entries(M).sort().map(([m, n]) => m + ': ' + n).join('، ')})` : 'خصم السلف الطويلة في كل السركي مطابق للشيتات', 7000);
+    if (noCol.length) setTimeout(() => toast(`شيتات بدون عمود «سلف طويلة» واضح: ${noCol.join('، ')} — أعد استيراد الشهر واختر للعمود «بند استقطاع — قسط السلفة الطويلة»`, 9000), 7200);
+    renderPage(); }
   // بنود السركي من أعمدة الشيت: a استحقاق / d استقطاع / i بيان — اختيار المستخدم لكل حساب مرتبات، وإلا من ربط الأعمدة
   const SLIP_KINDS = [['', '— لا يظهر —'], ['a', 'استحقاق'], ['d', 'استقطاع'], ['i', 'بيان (معلومة)']];
   const slipCfgOf = (group, SH, r) => { const saved = db.settings.slipCols?.[group]; if (saved && Object.keys(saved).length) return saved;
@@ -3069,7 +3120,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     ['net', 'صافي الراتب', h => /صافي/.test(h)],
     ['gross', 'إجمالي الراتب', h => /اجمالي|الاجمالي/.test(h)],
     ['basic', 'الأساسي', h => /اساسي/.test(h)],
-    ['loanInst', 'خصم السلف الطويلة', h => /سلف.*طويل|طويل.*سلف|قسط|قرض/.test(h)],
+    ['loanInst', 'خصم السلف الطويلة', h => /(سلف|قرض).*طويل|طويل.*(سلف|قرض)/.test(h.replace(/\s+/g, '')) || /قسط|قرض|^(خصم )?(ال)?طويله?( خصم)?$/.test(h)],
     ['advance', 'السلف الشهرية', h => /سلف/.test(h)],
     ['deductions', 'التأمينات والضرائب', h => /تامين|ضريب/.test(h)],
     ['penalties', 'الجزاءات والغياب', h => /جزاء|غياب/.test(h)],
@@ -3410,12 +3461,14 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const grp = n => staffOf(n)?.group || pay.find(r => r.employee === n)?.group || loans.find(r => r.employee === n)?.group || '';
     let body;
     if (!sel) {
+      const DM = !P ? [...new Set(pay.filter(r => +r.loanInst).map(r => r.month))].sort() : [];
       const rows = names.map(n => { if (P) { const l = pay.filter(r => r.employee === n), due = sum(l, payNet), paid = sum(l.filter(r => r.paid === 'مصروف'), payNet);
           return [n, grp(n), l.length, sum(l, payGross), sum(l, payDed), due, paid, due - paid]; }
         const l = loans.filter(r => r.employee === n), ob = sum(l.filter(r => r.kind === 'رصيد افتتاحي'), r => +r.amount || 0), out = sum(l.filter(r => !r.kind || r.kind === 'منصرف'), r => +r.amount || 0),
           inn = sum(l.filter(loanIn), r => +r.amount || 0), ded = sum(pay.filter(r => r.employee === n), r => +r.loanInst || 0);
-        return [n, grp(n), l.length, ob, out, inn, ded, ob + out - inn - ded]; });
-      const head = P ? ['الموظف', 'الفئة', 'عدد الشهور', 'الإجمالي', 'الاستقطاعات', 'الصافي المستحق', 'المصروف', 'الرصيد (غير مصروف)'] : ['الموظف', 'الفئة', 'عدد الحركات', 'رصيد افتتاحي', 'صرف (سلف)', 'رد (سداد نقدي)', 'خصم من المرتبات', 'رصيد الموظف'];
+        const pm = DM.map(m => sum(pay.filter(r => r.employee === n && r.month === m), r => +r.loanInst || 0));
+        return [n, grp(n), l.length, ob, out, inn, ...pm, ded, ob + out - inn - ded]; });
+      const head = P ? ['الموظف', 'الفئة', 'عدد الشهور', 'الإجمالي', 'الاستقطاعات', 'الصافي المستحق', 'المصروف', 'الرصيد (غير مصروف)'] : ['الموظف', 'الفئة', 'عدد الحركات', 'رصيد افتتاحي', 'صرف (سلف)', 'رد (سداد نقدي)', ...DM.map(m => `خصم ${esc(monthLabel(m, true))}`), 'إجمالي الخصم من المرتبات', 'رصيد الموظف'];
       const tot = head.map((h, i) => i < 2 ? '' : sum(rows, r => +r[i] || 0));
       body = `<div class="table-wrap"><table><thead><tr>${head.map((h, i) => `<th class="${i > 1 ? 'num' : ''}">${h}</th>`).join('')}</tr></thead>
         <tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td class="${i > 1 ? 'num' : ''}">${i === 0 ? `<button type="button" class="link-btn" data-sl="${esc(v)}">${esc(v)}</button>` : i === 2 ? num(v) : i > 2 ? money(v) : esc(v)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}" class="empty">لا توجد سجلات</td></tr>`}</tbody>
@@ -3433,11 +3486,16 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           : { date: r.date, ref: r.no, desc: `منصرف — سلفة ${r.count || 1} قسط × ${money(loanInstOf(r))} تبدأ ${r.startMonth || ''}`, a: +r.amount || 0, go: 'longLoans' }),
         ...d.map(r => ({ date: `${r.month}-28`, ref: r.no || `PAY-${r.month}`, desc: `قسط مخصوم من سركي ${r.month}`, b: +r.loanInst, go: 'payroll' }))];
       const tot = sum(l.filter(r => !loanIn(r)), r => +r.amount || 0), ded = sum(d, r => +r.loanInst) + sum(l.filter(loanIn), r => +r.amount || 0);
-      body = statementHTML(ob, rows, { inc: 'منصرف', dec: 'وارد / قسط', summary: [['الفئة', esc(grp(sel) || '—')], ['رصيد افتتاحي', money(ob)], ['المنصرف', money(tot - ob)], ['الوارد والأقساط', money(ded)], ['الرصيد', money(tot - ded)], ['القسط القادم', money(loanDue(sel, ''))]] });
+      const DM = [...new Set(d.map(r => r.month))].sort(), out1 = sum(l.filter(r => !r.kind || r.kind === 'منصرف'), r => +r.amount || 0), inn1 = sum(l.filter(loanIn), r => +r.amount || 0), ded1 = sum(d, r => +r.loanInst);
+      const mt = `<div class="table-wrap" style="margin-bottom:14px"><table><thead><tr><th class="num">رصيد افتتاحي</th><th class="num">صرف</th><th class="num">رد</th>${DM.map(m => `<th class="num">خصم ${esc(monthLabel(m, true))}</th>`).join('')}<th class="num">إجمالي الخصم من المرتبات</th><th class="num">الرصيد الحالي</th></tr></thead>
+        <tbody><tr><td class="num">${money(ob)}</td><td class="num">${money(out1)}</td><td class="num">${money(inn1)}</td>${DM.map(m => `<td class="num">${money(sum(d.filter(r => r.month === m), r => +r.loanInst))}</td>`).join('')}<td class="num">${money(ded1)}</td><td class="num"><b>${money(ob + out1 - inn1 - ded1)}</b></td></tr></tbody></table></div>`;
+      body = mt + statementHTML(ob, rows, { inc: 'منصرف', dec: 'وارد / قسط', summary: [['الفئة', esc(grp(sel) || '—')], ['رصيد افتتاحي', money(ob)], ['المنصرف', money(tot - ob)], ['الوارد والأقساط', money(ded)], ['الرصيد', money(tot - ded)], ['القسط القادم', money(loanDue(sel, ''))]] });
     }
     content.innerHTML = `<div class="card"><div class="card-head"><div><h3>${P ? 'دفتر سركي المرتبات' : 'دفتر السلف الطويلة'}${sel ? `: ${esc(sel)}` : ''}</h3>
       <div class="sub">${sel ? 'كشف حساب الموظف برصيد متحرك' : 'ملخص كل الموظفين — اختر موظفاً لعرض كشف حسابه'}${LM ? ` · <b>حتى نهاية ${esc(monthLabel(LM, true))}</b> (بدون حركات وأقساط ما بعده)` : ''}</div></div><div class="spacer"></div>${pick}</div>
+      ${!P ? (() => { const c = loanSheetCheck(); return c.diffs.length ? `<div class="af-note warn" style="margin:10px 14px 0"><b>${c.diffs.length}</b> سطر سركي خصم السلف الطويلة فيه مختلف عن شيت المرتبات (${[...new Set(c.diffs.map(([p]) => p.month))].sort().join('، ')}) — <button type="button" class="btn primary" id="loanSheetFix">تصحيح من الشيتات</button></div>` : ''; })() : ''}
       <div class="card-body">${body}</div></div>`;
+    $('#loanSheetFix')?.addEventListener('click', () => { if (can('payroll', 'e')) loanSheetFix(); else denied(); });
     $('#slPick').onchange = e => { SL[kind] = e.target.value; renderPage(); };
     $('#slMonth')?.addEventListener('change', e => { SL.loanMonth = e.target.value; renderPage(); });
     $$('[data-sl]', content).forEach(b => b.onclick = () => { SL[kind] = b.dataset.sl; renderPage(); });
