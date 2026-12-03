@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 19:21 · c566964';
+  const APP_VERSION = '03/12/2026 19:34 · 9e2f0e3';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -1454,7 +1454,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       C('no', 'رقم الحركة', CODE),
       C('date', 'التاريخ', D), C('employee', 'الموظف / العامل', { input: 'select', options: staffNames, full: true }),
       C('timeIn', 'الحضور', { input: 'time', optional: true }), C('timeOut', 'الانصراف', { input: 'time', optional: true }), C('status', 'الحالة', status('حاضر', 'متأخر', 'غائب', 'إجازة'))] },
-    payroll: { title: 'سركي المرتبات', sub: 'سطر لكل موظف في الشهر: الإجمالي (أساسي + بدلات + إضافي − جزاءات) والاستقطاعات (تأمينات + سلفة شهرية + قسط السلفة الطويلة) والصافي · يُرحّل: من حـ/ المرتبات إلى حـ/ المستحقة والتأمينات والسلف', single: 'سطر سركي', filter: 'paid', cols: [
+    payroll: { title: 'سطور السركي (كل الأنواع)', sub: 'سطر لكل موظف في الشهر: الإجمالي (أساسي + بدلات + إضافي − جزاءات) والاستقطاعات (تأمينات + سلفة شهرية + قسط السلفة الطويلة) والصافي · يُرحّل: من حـ/ المرتبات إلى حـ/ المستحقة والتأمينات والسلف', single: 'سطر سركي', filter: 'paid', cols: [
       C('no', 'رقم الحركة', CODE),
       C('month', 'الشهر', { input: 'month' }),
       C('group', 'الحساب الرئيسي (فئة المرتبات)', { render: plain, input: 'select', options: () => payGroupOpts().filter(([g]) => payGroups().includes(g)) }),
@@ -1664,6 +1664,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     accounts: { title: 'شجرة الحسابات', sub: 'الأرصدة = الرصيد الافتتاحي + الحركات المرحّلة', render: renderTree },
     journal: { title: 'القيود اليومية', sub: 'القيود اليدوية والقيود المتولدة تلقائياً من المستندات', render: renderJournal },
     ledger: { title: 'كشف حساب', sub: 'حركة الحساب التفصيلية والرصيد المتحرك', render: renderLedger },
+    sarki: { title: 'سركي المرتبات', sub: 'صفحة واحدة لكل أنواع المرتبات: اختر نوع المرتبات ثم أضف شهراً من شيت Excel كما هو — يُدرج الشيت لنوع المرتبات المحدد', render: () => renderSarkiHub() },
     payLedger: { title: 'دفتر سركي المرتبات', sub: 'كشف حساب كل موظف: المستحق من السركي والمصروف له والرصيد — بنفس نظام كشف الحساب', render: () => renderStaffLedger('pay') },
     loanLedger: { title: 'دفتر السلف الطويلة', sub: 'كشف حساب سلف كل موظف: السلف المصروفة والأقساط المخصومة من السركي والمتبقي', render: () => renderStaffLedger('loan') },
     reports: { title: 'القوائم المالية مجمّعة', sub: 'قائمة الدخل، المركز المالي، ميزان المراجعة في صفحة واحدة', render: () => renderReports() },
@@ -1711,7 +1712,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   };
   // صفحة سركي لكل حساب مرتبات (sarki/<كود حساب المرتبات المستحقة>)
   const sarkiGroupOf = id => { const m = String(id).match(/^sarki\/(.+)$/); if (!m) return null; const a = acc(m[1]); return a ? a.name.replace(SUFFIX, '') : null; };
-  const sarkiPageInfo = id => { const g = sarkiGroupOf(id); return g ? { title: `سركي ${g}`, sub: `شيت ${g} بالشهور — حساب ${id.slice(6)} — يقرأ خصم السلف الطويلة من المرتبات`, render: () => renderSarki(g, id.slice(6)) } : null; };
+  const sarkiPageInfo = id => { const g = sarkiGroupOf(id); return g ? { title: `سركي ${g}`, sub: `شيت ${g} بالشهور — حساب ${id.slice(6)} — يقرأ خصم السلف الطويلة من المرتبات`, render: () => { state.sarkiGroup = g; renderSarkiHub(); } } : null; };
   const catPageInfo = id => {
     const m = String(id).match(/^(cust|supp)\/(.+)$/); if (!m) return null;
     const t = m[1] === 'cust' ? 'customers' : 'suppliers', cat = m[2];
@@ -1735,7 +1736,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       { title: 'التقارير المحاسبية', icon: 'trend', items: ['rep/accRep', 'rep/boxRep', 'rep/suppRep', 'rep/custRep', 'rep/expRep', 'rep/revRep', 'rep/treasuryDaily', 'rep/cashflow', 'bankMoves', 'stockBalances', 'rep/stkValue', 'rep/payrollRep', 'rep/apaging', 'rep/araging', 'rep/expgroups', 'rep/payParties', 'rep/monthly'] }] },
     { title: 'إدارة التكاليف', icon: 'trend', items: ['rep/costRep', 'costCenters', 'crops', 'stockOut'] },
     { title: 'إدارة شئون العاملين', icon: 'users', items: ['attendance',
-      { title: 'سركي المرتبات', icon: 'cash', items: () => [...payGroupOpts().map(([g]) => 'sarki/' + payAccs(g).liab), 'payroll', 'longLoans', 'payLedger', 'loanLedger'] }, 'leaves', 'rep/payrollRep', 'rep/attRep', 'rep/deptRep'] },
+      { title: 'سركي المرتبات', icon: 'cash', items: ['sarki', 'payroll', 'longLoans', 'payLedger', 'loanLedger'] }, 'leaves', 'rep/payrollRep', 'rep/attRep', 'rep/deptRep'] },
     { title: 'إدارة شئون العمالة', icon: 'hardhat', items: ['dailyLabor', 'advances', 'rep/laborRep'] },
     { title: 'إدارة المشتريات', icon: 'cart', items: ['purchaseQuotes', 'purchaseOrders', 'purchaseInvoices', 'purchaseReturns', 'rep/purRep'] },
     { title: 'إدارة المبيعات', icon: 'sales', items: ['salesQuotes',
@@ -1759,7 +1760,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     dashboard: '📊', reportCenter: '🗂️', approvals: '✅', users: '👥', database: '🗄️', settings: '⚙️', accounts: '🌳', journal: '📒', ledger: '📄', reports: '📈',
     cashboxes: '🗃️', bankMoves: '🧾', receipts: '📥', payments: '📤', boxTransfers: '🔄', import: '📥', salesInvoices: '🧾', salesQuotes: '💬', salesReturns: '↩️', si_local: '🏪', si_seedlings: '🌱', si_scrap: '♻️', si_livestock: '🐄', sr_local: '↩️', sr_seedlings: '↩️', sr_scrap: '↩️', sr_livestock: '↩️',
     purchaseOrders: '📝', purchaseInvoices: '🧾', purchaseReturns: '↪️', stockBalances: '📦', stockIn: '➕', stockOut: '➖', transfers: '🔁',
-    attendance: '🕘', payroll: '💰', longLoans: '💳', payLedger: '📗', loanLedger: '📘', leaves: '🌴', dailyLabor: '👷', advances: '💵', machineOps: '⛽', maintenanceOrders: '🔧', maintenancePlan: '🗓️',
+    attendance: '🕘', sarki: '🧾', payroll: '💰', longLoans: '💳', payLedger: '📗', loanLedger: '📘', leaves: '🌴', dailyLabor: '👷', advances: '💵', machineOps: '⛽', maintenanceOrders: '🔧', maintenancePlan: '🗓️',
     expenseOrders: '🧾', supplierPayReqs: '📨', stockRequests: '📋', purchaseQuotes: '💬', fixedAssets: '🏗️', customers: '🤝', suppliers: '🚚', items: '🏷️', warehouses: '🏬', employees: '👔', units: '⚖️', salesItems: '🧺', supplierAccruals: '🗓️', openingBalances: '🧮', branches: '📍', costCenters: '🎯', crops: '🌱', girlsFixed: '👩‍🌾', girlsTemp: '👩', bangladesh: '🧑‍🔧', workers: '🦺', departments: '🏢', machines: '🚜',
   };
   // مسار كل صفحة داخل القائمة (لفتح المجموعات التي تحتويها)
@@ -2934,6 +2935,17 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     $$('[data-go]', content).forEach(b => b.onclick = () => goTo(b.dataset.go, ['payroll', 'dailyLabor', 'advances'].includes(b.dataset.go) ? '' : b.dataset.q));
   }
 
+  // ---------- سركي المرتبات: صفحة واحدة — كومبوبوكس نوع المرتبات ثم شيت الشهر للنوع المحدد ----------
+  function renderSarkiHub() {
+    const G = payGroupOpts(); if (!G.length) { content.innerHTML = '<div class="card"><div class="empty">لا توجد حسابات مرتبات مستحقة تحت 236 في دليل الحسابات</div></div>'; return; }
+    const g = G.some(([x]) => x === state.sarkiGroup) ? state.sarkiGroup : G[0][0], code = payAccs(g).liab;
+    const cnt = x => db.payroll.filter(r => (r.group || staffOf(r.employee)?.group) === x).length;
+    renderSarki(g, code);
+    content.insertAdjacentHTML('afterbegin', `<div class="card sk-pick"><label>نوع المرتبات <select class="input" id="skGroup">${G.map(([x, l]) => `<option value="${esc(x)}" ${x === g ? 'selected' : ''}>${esc(l)}${cnt(x) ? ` — ${num(cnt(x))} سطر` : ''}</option>`).join('')}</select></label>
+      <span class="hint">الشيت المضاف من Excel يُدرج لنوع المرتبات المختار هنا (حساب ${esc(code)})</span></div>`);
+    $('#skGroup').onchange = e => { state.sarkiGroup = e.target.value; renderPage(); };
+  }
+
   // ---------- سركي حساب مرتبات: شيت الشهر لكل الموظفين ----------
   function renderSarki(group, code) {
     const SM = state.sarkiMonth ||= {}, cur = today().slice(0, 7);
@@ -3677,7 +3689,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     if (String(page).startsWith('rep/')) { const r = REPORTS.find(x => x.id === page.slice(4)); return !!r && act === 'v' && can(r.need); }
     if (String(page).startsWith('wh/')) return act === 'v' && ['stockIn', 'stockOut', 'transfers', 'stockBalances', 'items'].some(x => String(u.perms?.[x] || '').includes('v'));
     if (String(page).startsWith('acct/')) return act === 'v' && can('ledger');
-    if (String(page).startsWith('sarki/')) return can('payroll', act);
+    if (page === 'sarki' || String(page).startsWith('sarki/')) return can('payroll', act);
     if (String(page).startsWith('cust/')) return can('customers', act);
     if (String(page).startsWith('supp/')) return can('suppliers', act);
     if (page === 'bankMoves' || String(page).startsWith('box/')) return act === 'v' && ['receipts', 'payments', 'boxTransfers', 'cashboxes'].some(x => String(u.perms?.[x] || '').includes('v'));

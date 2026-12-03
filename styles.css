@@ -1559,3 +1559,7 @@ tbody tr:hover td { background: #f7f9fc; }
 
 .slip-sign b { display: block; font-size: 14px; color: #111; margin-bottom: 2px; }
 .slip-emp { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+
+.sk-pick { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 12px; border-inline-start: 5px solid #0b4f6c; }
+.sk-pick label { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 15px; color: #0b4f6c; }
+.sk-pick select { min-width: 320px; font-size: 15px; font-weight: 700; }
