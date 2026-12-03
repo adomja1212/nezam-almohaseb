@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 00:48 · 277dcba';
+  const APP_VERSION = '04/12/2026 00:50 · a953eda';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -6421,6 +6421,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     document.addEventListener('click', e => { if (!e.target.closest('.lang-menu, #langBtn')) menu.hidden = true; });
   })();
   $('#versionText').textContent = `الإصدار ${APP_VERSION}`;
+  // رقم الإصدار ظاهر تحت اسم البرنامج أعلى القائمة (للتأكد من التحديث على الموبايل)
+  { const bs = $('.brand-sub'); if (bs) { const v = document.createElement('span'); v.className = 'brand-ver'; v.textContent = APP_VERSION.split(' ')[0]; bs.after(v); } }
   window.addEventListener('hashchange', route);
 
   (async () => {

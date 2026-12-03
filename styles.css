@@ -1621,3 +1621,7 @@ tbody tr:hover td { background: #f7f9fc; }
 /* صندوق طريقة الصرف + رصيد السلف قبل/بعد الخصم (3 أسطر) */
 .a5-boxes { gap: .7mm; }
 .a5-boxes .a5-kv span, .a5-boxes .a5-kv b { padding: .35mm 1.5mm; font-size: 8.3pt; line-height: 1.25; }
+
+/* رقم الإصدار تحت اسم البرنامج */
+.brand-ver { display: inline-block; margin-top: 3px; font-size: 11px; font-weight: 700; color: #fff; background: rgba(255,255,255,.16); border-radius: 999px; padding: 1px 8px; letter-spacing: .3px; }
+@media (max-width: 760px) { .version { font-size: 11px !important; } }
