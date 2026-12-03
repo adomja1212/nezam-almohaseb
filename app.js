@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 20:12 · eda649b';
+  const APP_VERSION = '03/12/2026 20:40 · 51aac4b';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3268,8 +3268,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       <table class="a5-body"><colgroup><col class="l"><col class="v"><col class="l"><col class="v"><col class="l2"><col class="v2"><col class="l2"><col class="v2"></colgroup>
         <thead><tr><th colspan="2">الإستحقاقات</th><th colspan="2">الإستقطاعات</th><th colspan="4">مؤثرات الشهر</th></tr></thead>
         <tbody>${Array.from({ length: rows }, (_, i) => `<tr>${['add', 'ded', 'eff1', 'eff2'].map(sec => { const [l, v] = L(sec, i); return `<td class="lb">${esc(l)}</td><td class="vl">${esc(v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table>
-      <div class="a5-net"><div><span>صافي الراتب</span><b>${net.toFixed(2)}</b></div></div>
-      <div class="a5-sign">${band === 'sign' ? `<div class="sg"><i></i>توقيع الموظف<br>استلمت السركي</div>` : `<div class="cp">نسخة الموظف</div>`}</div></div>`;
+      <div class="a5-foot"><div class="a5-net"><div><span>صافي الراتب</span><b>${net.toFixed(2)}</b></div></div>
+      <div class="a5-sign">${band === 'sign' ? `<div class="sg">توقيع الموظف / استلمت السركي<i></i></div>` : `<div class="cp">نسخة الموظف</div>`}</div></div></div>`;
   }
 
   // مكتبات PDF (تُحمَّل عند أول استخدام)
@@ -3377,8 +3377,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     });
     $('#slPrint').onclick = () => { const area = $('#printArea'); area.innerHTML = `<div class="slips-print">${pages(sel())}</div>`; document.body.classList.add('printing');
       // مقاس الورق: نسخة واحدة A5 أفقي، ونسختان A4 رأسي (نصفين A5)
-      const ps = document.createElement('style'); ps.id = 'slipPageSize'; ps.textContent = SH ? `@page { size: ${mode() === 'both' ? 'A4 portrait' : 'A5 landscape'}; margin: 0; }` : ''; document.head.appendChild(ps);
       $('#slipPageSize')?.remove();
+      const ps = document.createElement('style'); ps.id = 'slipPageSize'; ps.textContent = SH ? `@page { size: ${mode() === 'both' ? 'A4 portrait' : 'A5 landscape'}; margin: 5mm; }` : ''; document.head.appendChild(ps);
       const done = () => { document.body.classList.remove('printing'); area.innerHTML = ''; ps.remove(); window.removeEventListener('afterprint', done); };
       window.addEventListener('afterprint', done); setTimeout(() => { window.print(); printLater(done); }, 50); };
   }

@@ -1590,19 +1590,31 @@ tbody tr:hover td { background: #f7f9fc; }
 .a5-net div { display: grid; grid-template-columns: 34mm 28mm; background: #fff; border: 1px solid var(--bd); }
 .a5-net span, .a5-net b { padding: .8mm 3mm; font-weight: 800; font-size: 12pt; }
 .a5-net b { border-inline-start: 1px solid var(--bd); text-align: center; font-size: 13pt; direction: ltr; }
-.a5-sign { display: flex; justify-content: flex-end; min-height: 9mm; margin-top: auto; }
-.a5-sign .sg { width: 62mm; text-align: center; font-weight: 800; font-size: 9pt; line-height: 1.25; }
-.a5-sign .sg i { display: block; border-top: 1px dashed #000; margin-bottom: 1.5mm; }
-.a5-sign .cp { font-size: 13pt; font-weight: 800; color: #444; margin-inline-end: 10mm; align-self: center; }
+.a5-foot { display: grid; grid-template-columns: 1fr 66mm; gap: 4mm; align-items: stretch; margin-top: 1mm; }
+.a5-sign { display: flex; align-items: flex-end; justify-content: center; border: 1px solid var(--bd); padding: 1mm 2mm; min-height: 14mm; box-sizing: border-box; }
+.a5-sign .sg { width: 100%; text-align: center; font-weight: 800; font-size: 9pt; line-height: 1.25; }
+.a5-sign .sg i { display: block; border-bottom: 1px dashed #000; height: 7mm; }
+.a5-sign .cp { font-size: 14pt; font-weight: 800; color: #000; align-self: center; }
 .slip-page.a4, .slip-page.a5p { padding: 0; max-width: none; width: 210mm; }
 .slip-page.a4 { height: 297mm; display: flex; flex-direction: column; justify-content: space-between; }
 .a5-cut { border-top: 1px dashed #9aa4b6; height: 0; }
 .slip-prev .slip-page.a4, .slip-prev .slip-page.a5p { zoom: .72; }
 @media print {
   .slips-print .slip-page.a4, .slips-print .slip-page.a5p { box-shadow: none; margin: 0; }
-  .slips-print .slip-page.a5p { height: 148mm; }
+  .slips-print .slip-page.a4, .slips-print .slip-page.a5p { width: 100%; height: auto; }
+  .slips-print .a5 { width: 100%; height: auto; padding: 1mm 2mm; break-inside: avoid; page-break-inside: avoid; }
+  .slips-print .slip-page.a4 .a5-cut { margin: 6mm 0; }
   .a5 .a5-info td.b, .a5 .a5-body th, .a5 .a5-net, .a5 .y { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
 .slip-pdf-host { position: fixed; top: 0; left: -10000px; width: 230mm; height: 400mm; border: 0; background: #fff; z-index: -1; }
 .slip-pdf-host .slip-page { margin: 0; box-shadow: none; }
+/* السركي داخل منطقة الطباعة: إلغاء تنسيق جداول التقارير العامة */
+#printArea .a5 table { margin: 0; font-size: inherit; }
+#printArea .a5 td, #printArea .a5 th { border: 1px solid #222; color: #000; }
+#printArea .a5 tbody tr:nth-child(even) td { background: #fff; }
+#printArea .a5-info th { background: #f3f3f3 !important; color: #000 !important; padding: .4mm 2mm; text-align: start; }
+#printArea .a5-info td { padding: .4mm 2mm; text-align: center; }
+#printArea .a5-info td.b { background: #4a86c8; color: #fff; }
+#printArea .a5-body th { background: #4a86c8 !important; color: #fff !important; padding: .8mm; text-align: center; }
+#printArea .a5-body td { padding: 0 1.5mm; height: 3.65mm; line-height: 1.15; font-size: 7.8pt; }
