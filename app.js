@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 00:50 · a953eda';
+  const APP_VERSION = '04/12/2026 01:09 · e510774';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3093,18 +3093,16 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
 
   // عناوين شيت الشهر: محفوظة على أول سطر من الشيت (والقديم في الإعدادات)
   // تشابه اسمين: نفس الاسم بعد توحيد الحروف، أو نفس الأسماء الأولى (اسم ناقص / زائد)، أو أغلب الأسماء مشتركة، أو فرق حروف بسيط
-  const nameSim = (a, b) => { a = normAr(a); b = normAr(b); if (!a || !b) return false; if (a === b) return true;
+  // تطابق اسمين لنفس الشخص (صارم): أول 3 أسماء لازم يكونوا نفسهم (الاسم واسم الأب والجد) — الفرق مسموح بس في الاسم الرابع وما بعده أو اسم ناقص،
+  // أو خطأ كتابة حرف في اسم طويل (عبدالحكيم/عبدالحكم). أي اختلاف في الاسم الأول أو الأب أو الجد = شخص مختلف
+  const nameSim = (a, b) => { const cl = x => normAr(String(x ?? '').replace(/\s*\([^)]*\)\s*$/, '')); a = cl(a); b = cl(b); if (!a || !b) return false; if (a === b) return true;
     const lev = (x, y) => { let pr = Array.from({ length: y.length + 1 }, (_, j) => j);
       for (let i = 1; i <= x.length; i++) { const cu = [i]; for (let j = 1; j <= y.length; j++) cu[j] = Math.min(pr[j] + 1, cu[j - 1] + 1, pr[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1)); pr = cu; } return pr[y.length]; };
-    const ratio = () => 1 - lev(a, b) / Math.max(a.length, b.length);
-    const A = a.split(' '), B = b.split(' '), n = Math.min(A.length, B.length);
-    // الاسم الأول واسم الأب لازم يكونوا نفس الاسم (أو فرق حرف واحد = خطأ كتابة)
-    const tok = (x, y) => x === y || (x && y && Math.min(x.length, y.length) >= 4 && lev(x, y) <= (Math.min(x.length, y.length) >= 8 ? 2 : 1));
-    if (!tok(A[0], B[0]) || n > 1 && !tok(A[1], B[1])) return false;
-    let k = 0; while (k < n && tok(A[k], B[k])) k++;
-    if (k === n || k >= 3) return true; // اسم ناقص أو زيادة في الآخر، أو أول 3 أسماء متطابقين
-    if (A.filter(x => B.includes(x)).length / n >= 0.75) return true;
-    return ratio() >= 0.9; };
+    const tok = (x, y) => x === y || (!!x && !!y && Math.min(x.length, y.length) >= 6 && lev(x, y) <= (Math.min(x.length, y.length) >= 9 ? 2 : 1));
+    const A = a.split(' '), B = b.split(' '), n = Math.min(A.length, B.length), need = Math.min(3, n);
+    if (n < 2) return false;
+    for (let i = 0; i < need; i++) if (!tok(A[i], B[i])) return false;
+    return true; };
   // الاسم كما هو مكتوب في شيت الشهر (لسطر سركي محفوظ من شيت)
   const rowSheetName = (r, heads) => { if (!r.sheet || !heads) return ''; const c = heads.findIndex(h => { const n = normAr(h); return /اسم|^الموظف$|^العامل$/.test(n) && !/كود/.test(n); }); return c >= 0 ? String(r.sheet[c] ?? '').replace(/\s+/g, ' ').trim() : ''; };
   const nextNCode = used => { let i = 1; while (used.has('N' + String(i).padStart(5, '0'))) i++; const c = 'N' + String(i).padStart(5, '0'); used.add(c); return c; };
@@ -3119,7 +3117,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const res = { latest: '', renamed: [], recoded: [], merged: 0, created: 0, rows: 0, conflicts: [] };
     if (!P.length) return res;
     const L = res.latest = P.map(r => r.month).sort().pop(), H = {}, headsOf = m => m in H ? H[m] : (H[m] = sheetHeadsOf(group, m));
-    const codeOf = r => String(r.sheetCode ?? r.empCode ?? '').trim(), nmOf = r => rowSheetName(r, headsOf(r.month)) || r.employee;
+    const kcOf = m => { const h = headsOf(m); return h ? h.findIndex(x => /كود/.test(normAr(x)) && !skSkip(normAr(x))) : -1; };
+    const codeOf = r => { const c = r.sheet ? kcOf(r.month) : -1, v = c >= 0 ? String(r.sheet[c] ?? '').trim() : ''; return v || String(r.sheetCode ?? r.empCode ?? '').trim(); }, nmOf = r => rowSheetName(r, headsOf(r.month)) || r.employee;
     const byC = new Map(); P.forEach(r => { const c = codeOf(r); if (c) (byC.get(c) || byC.set(c, []).get(c)).push(r); });
     const ids = [];
     for (const [c, rows] of byC) {
@@ -3136,9 +3135,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       const maj = (() => { const m = {}; g.rows.forEach(r => m[r.employee] = (m[r.employee] || 0) + 1); return Object.entries(m).sort((a, b) => b[1] - a[1]).map(x => x[0]); })();
       const free = S.filter(x => !taken.has(x));
       let st = free.find(x => String(x.code ?? '').trim() === g.code && nameSim(x.name, g.name)) || free.find(x => String(x.oldCode ?? '').trim() === g.code && nameSim(x.name, g.name))
-        || free.find(x => maj.includes(x.name) && nameSim(x.name, g.name)) || free.find(x => normAr(x.name) === normAr(g.name));
+        || free.find(x => maj.includes(x.name) && nameSim(x.name, g.name)) || free.find(x => nameSim(x.name, g.name));
       // الموظف اللي الكود ده مربوط بيه حالياً لكن اسمه مختلف تماماً: يفضل لأول هوية (أحدث شيت) فقط
-      if (!st && g === ids.find(x => x.code === g.code)) st = free.find(x => maj.includes(x.name));
       let name = g.name; if (names.has(normAr(name))) name = `${g.name} (${g.code})`; names.add(normAr(name));
       const curCode = st ? String(st.code ?? '').trim() : '';
       const code = g.latest ? g.code : /^N\d{5}$/.test(curCode) && String(st.oldCode ?? '').trim() === g.code ? curCode : nextNCode(used);
@@ -3167,7 +3165,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       rec.name = name; rec.code = code;
       if (code !== g.code) { rec.oldCode = g.code; rec.status = 'موقوف'; rec.notFound = true; } else { delete rec.notFound; if (rec.oldCode === g.code) delete rec.oldCode; }
       if (dups.length) { const ids2 = new Set(dups.map(d => d.id)); db[t] = db[t].filter(x => !ids2.has(x.id)); }
-      g.rows.forEach(r => { if (r.sheetCode == null) r.sheetCode = g.code; r.employee = name; r.empCode = code; });
+      g.rows.forEach(r => { r.sheetCode = g.code; r.employee = name; r.empCode = code; });
       olds.forEach(o => { if (!ren.some(([a]) => a === o)) ren.push([o, name]); });
       // السلف الطويلة تتبع الموظف بالكود: الاسم والكود الموحدين
       (db.longLoans || []).forEach(l => { const lc = String(l.empCode ?? '').trim(); if ((l.group || group) !== group) return;
