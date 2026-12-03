@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 22:00 · 76cd449';
+  const APP_VERSION = '03/12/2026 22:07 · 39e96f7';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -1506,6 +1506,11 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       C('remain', 'المتبقي', computed(r => loanRemain(r), { total: true, render: v => `<b>${money(v)}</b>` })),
       C('state', 'الحالة', { compute: r => r.appr && r.appr.status !== 'approved' ? 'بانتظار الاعتماد' : loanIn(r) ? 'سداد' : loanRemain(r) <= 0.005 ? 'مسددة' : 'سارية', render: pill }),
       C('notes', 'ملاحظات', { optional: true, full: true })],
+      // بيان بالأعلى: إجمالي الأرصدة الافتتاحية والصرف والرد والخصم من المرتبات والرصيد الحالي (لموظفي نتيجة البحث فقط عند البحث)
+      summaryBar: (rows, narrowed) => { const emps = narrowed ? new Set(rows.map(r => r.employee)) : null, L = eff('longLoans').filter(l => !emps || emps.has(l.employee)),
+          ob = sum(L.filter(l => l.kind === 'رصيد افتتاحي'), l => +l.amount || 0), out = sum(L.filter(l => !l.kind || l.kind === 'منصرف'), l => +l.amount || 0), inn = sum(L.filter(loanIn), l => +l.amount || 0),
+          ded = sum(eff('payroll').filter(p => +p.loanInst && (!emps || emps.has(p.employee))), p => +p.loanInst || 0);
+        return `<div class="summary"><div><span>إجمالي الأرصدة الافتتاحية</span><b>${money(ob)}</b></div><div><span>إجمالي الصرف</span><b>${money(out)}</b></div><div><span>إجمالي الرد</span><b>${money(inn)}</b></div><div><span>إجمالي الخصم من المرتبات</span><b>${money(ded)}</b></div><div><span>الرصيد الحالي${emps ? ` (${emps.size} موظف)` : ''}</span><b>${money(ob + out - inn - ded)}</b></div></div>`; },
       defaults: () => { const d = new Date(); return { kind: 'منصرف', count: 12, startMonth: isoOf(new Date(d.getFullYear(), d.getMonth() + 1, 1)).slice(0, 7), box: db.cashboxes[0]?.name }; },
       onSelect: { employee: (f, v) => { const e = staffOf(v); if (e?.group && f.namedItem('group')) f.namedItem('group').value = e.group; } },
       validate: d => {
@@ -2276,6 +2281,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
             <button class="btn primary" id="addBtn">${icons.plus}إضافة ${m.single}</button>
           </div>
         </div>
+        ${m.summaryBar ? m.summaryBar(rows, !!(q || state.filter)) : ''}
         <div class="table-wrap"><table>
           <thead><tr><th class="sel-col"><input type="checkbox" id="selAll" title="تحديد الكل"></th>${cols.map(c => `<th>${c.label}</th>`).join('')}<th></th></tr></thead>
           <tbody>
