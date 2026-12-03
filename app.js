@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 22:36 · bb16d4a';
+  const APP_VERSION = '03/12/2026 22:46 · e0c9665';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3124,12 +3124,12 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     ['advance', 'السلف الشهرية', h => /سلف/.test(h)],
     ['deductions', 'التأمينات والضرائب', h => /تامين|ضريب/.test(h)],
     ['penalties', 'الجزاءات والغياب', h => /جزاء|غياب/.test(h)],
-    ['overtime', 'الإضافي', h => /اضافي/.test(h) && !/اضافات/.test(h)],
+    ['overtime', 'الإضافي', h => /اضافي|ساعه (نهاري|ليلي)|ساعات (ال)?اجاز/.test(h) && !/اضافات/.test(h)],
     ['allowances', 'البدلات والحوافز', h => /بدل|حافز|حوافز|مكافا|منحه/.test(h)]];
   const SK_SINGLE = ['sumAdd', 'sumDed', 'net', 'gross', 'basic'];
   const SK_DED_RX = /خصم|استقطاع|جزاء|غياب|سلف|تامين|ضريب|قسط|غرام|نقص|مرضي|بنصف اجر|بدون اجر/;
   // أعمدة عدد (أيام / ساعات / أجازات) ليست مبالغ — إلا لو مكتوب فيها "قيمة مالية"
-  const skCount = h => /الساعه اساسي|^قيمه ساعه (نهاري|ليلي)/.test(h) || !/قيمه ماليه|(^|\s|\()مالي($|\s|\))|قيمه$|^قيمه|^اجمالي (ال)?اضافي/.test(h) && /ايام|يوم|اجاز|مؤثرات|ساعات|ساعه|حضور|نسبه|%|عدد/.test(h);
+  const skCount = h => /الساعه اساسي|سعر الساعه|اجر الساعه/.test(h) || !/قيمه ماليه|(^|\s|\()مالي($|\s|\))|قيمه$|^قيمه|^اجمالي (ال)?اضافي/.test(h) && /ايام|يوم|اجاز|مؤثرات|ساعات|ساعه|حضور|نسبه|%|عدد/.test(h);
   const skSkip = h => /^(م|مسلسل|المسلسل|ن|#|رقم|الرقم)$/.test(h);
   function sarkiParse(X, wb) {
     let best = null;
@@ -3147,16 +3147,29 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const numOf = v => { if (typeof v === 'number') return v; const t = String(v ?? '').replace(/[,\s٬]/g, '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/^\((.*)\)$/, '-$1'); return t === '' || t === '-' ? null : isFinite(+t) ? +t : null; };
     // ربط تلقائي لكل عمود (role): i:بيانات / m:مبلغ واحد / a:بند إضافة / d:بند استقطاع / '' تجاهل — ثم يطبَّق ربط المستخدم المحفوظ
     const roles = {}, taken = new Set(), saved = db.settings.sarkiMap || {}, sumAddC = best.hs.findIndex(h => /اجمالي.*اضاف/.test(h)), sumDedC = best.hs.findIndex(h => /اجمالي.*(استقطاع|خصم)/.test(h));
+    const hasSafi = best.hs.some(h => /صافي/.test(h));
     best.hs.forEach((h, c) => { roles[c] = '';
       if (!h || skSkip(h)) return;
+      // «الاستحقاق» قبل السلف = إجمالي وسيط وليس الصافي لو الشيت فيه عمود «صافي»
+      if (hasSafi && /^(ال)?(استحقاق|مستحق)$/.test(h)) return;
       const inf = SK_INFO.find(([k, , t]) => !taken.has('i:' + k) && t(h)); if (inf) { roles[c] = 'i:' + inf[0]; taken.add(roles[c]); return; }
-      if (skCount(h) || !best.rows.some(r => typeof r[c] === 'number' || numOf(r[c]))) return;
+      // نفس عنوان عمود سابق (مثل «أجازة مرضي بقيمة 85%» بعد «… من يوم العمل»): الأول عدد أيام والثاني قيمته المالية
+      const again = best.hs.slice(0, c).some(x => x && x !== h && x.startsWith(h + ' ') || x === h);
+      if (!again && skCount(h) || !best.rows.some(r => typeof r[c] === 'number' || numOf(r[c]))) return;
       // عمود يبدأ بـ«خصم» أو فيه «استقطاع» لا يكون إضافة أبداً (مثل: خصم باقة محمول إضافية)
       const isDed = /^خصم|استقطاع/.test(h), f = SK_MONEY.find(([k, , t]) => t(h) && !(SK_SINGLE.includes(k) && taken.has('m:' + k)) && !(isDed && ['overtime', 'allowances'].includes(k)));
       if (f && SK_SINGLE.includes(f[0])) { roles[c] = 'm:' + f[0]; taken.add(roles[c]); return; }
       // بند غير معروف: بين «إجمالي الإضافات» و«إجمالي الاستقطاعات» = استقطاع، وإلا حسب اسمه
       const k = f ? (['loanInst', 'advance', 'deductions', 'penalties'].includes(f[0]) ? 'd' : 'a') : sumAddC >= 0 && c > sumAddC && (sumDedC < 0 || c < sumDedC) ? 'd' : SK_DED_RX.test(h) ? 'd' : 'a';
       roles[c] = k + ':' + (f?.[0] || (k === 'd' ? 'deductions' : 'allowances')); });
+    // عمود مكرر بنفس القيم (اجمالي الراتب = الإجمالي الكلي، قيمه خصم تامينات = خصم حصة التأمينات) أو مجموع فرعي لأعمدة قبله (اجمالي اضافي الساعات) لا يُحسب مرتين
+    const colV = c => best.rows.map(r => +numOf(r[c]) || 0), same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.05), nz = a => a.some(v => Math.abs(v) >= 0.005);
+    const mc = Object.keys(roles).map(Number).filter(c => /^[adm]:/.test(roles[c])).sort((a, b) => a - b);
+    mc.forEach((c, j) => { if (!/^[ad]:/.test(roles[c])) return; const v = colV(c); if (!nz(v)) return;
+      if (mc.slice(0, j).some(p => roles[p] && same(colV(p), v))) { roles[c] = ''; return; }
+      if (!/اجمالي|مجموع/.test(best.hs[c])) return;
+      const prev = mc.slice(0, j).filter(p => /^[ad]:/.test(roles[p])).slice(-8).map(colV);
+      for (let a = 0; a < prev.length; a++) { let acc = prev[a]; for (let b = a + 1; b < prev.length; b++) { acc = acc.map((x, i) => x + prev[b][i]); if (same(acc, v)) { roles[c] = ''; return; } } } });
     best.hs.forEach((h, c) => { if (h && h in saved) roles[c] = saved[h]; });
     return skApply({ ...best, roles, numOf });
   }
