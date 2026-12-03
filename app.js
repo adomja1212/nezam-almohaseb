@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 20:57 · a9d4421';
+  const APP_VERSION = '03/12/2026 21:13 · c0266ed';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -483,6 +483,9 @@
     eff('longLoans').filter(l => l.employee === emp && !loanIn(l)).sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(l => { const x = Math.min(+l.amount || 0, pool); m[l.id] = x; pool -= x; }); return m; });
   const loanPaidOf = l => loanIn(l) ? 0 : loanAlloc(l.employee)[l.id] || 0;
   const loanRemain = l => loanIn(l) ? 0 : (+l.amount || 0) - loanPaidOf(l);
+  // رصيد السلف الطويلة للموظف في نهاية شهر سركي معيّن: (رصيد افتتاحي + منصرف حتى آخر الشهر) − (وارد حتى آخر الشهر) − (أقساط السركي حتى هذا الشهر)
+  const loanBalAt = (emp, month) => { const end = month ? month + '-31' : '9999-12-31', L = eff('longLoans').filter(l => l.employee === emp && (!l.date || l.date <= end));
+    return Math.round((sum(L.filter(l => !loanIn(l)), l => +l.amount || 0) - sum(L.filter(loanIn), l => +l.amount || 0) - sum(eff('payroll').filter(p => p.employee === emp && (!month || p.month <= month)), p => +p.loanInst || 0)) * 100) / 100; };
   const loanInstOf = l => +l.inst || Math.round((+l.amount || 0) / Math.max(1, +l.count || 1) * 100) / 100;
   const loanDue = (emp, month) => sum(eff('longLoans').filter(l => l.employee === emp && !loanIn(l) && (!l.startMonth || !month || l.startMonth <= month) && loanRemain(l) > 0.005), l => Math.min(loanInstOf(l), loanRemain(l)));
   const workerCost = name => db.workers.find(w => w.name === name)?.costType || 'تشغيلية';
@@ -3256,7 +3259,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const M = slipTplMap(group, SH), st = staffOf(r.employee) || {};
     const cell = id => { const cs = M[id] || []; if (!cs.length) return ''; const vs = cs.map(c => r.sheet?.[c]).filter(v => v !== '' && v != null);
       if (!vs.length) return ''; if (vs.every(v => typeof v === 'number' || isFinite(+v))) { const t = vs.reduce((a, v) => a + (+v || 0), 0); return slipFmt(cs.length > 1 ? Math.round(t * 100) / 100 : typeof vs[0] === 'number' ? vs[0] : t); } return vs.join(' '); };
-    const hd = k => cell('head:' + k), loanLeft = sum(eff('longLoans').filter(l => l.employee === r.employee), loanRemain);
+    const hd = k => cell('head:' + k), loanLeft = loanBalAt(r.employee, r.month);
     const pay = hd('pay') || st.payMethod || '', payTxt = /بنك/.test(pay) ? 'حساب بنكي' : /خزين/.test(pay) ? 'خزينة' : pay;
     const net = hd('net') !== '' ? +hd('net') : payNet(r);
     const rows = Math.max(...['add', 'ded', 'eff1', 'eff2'].map(k => SLIP_TPL[k].length));
@@ -3299,7 +3302,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     return slipBody(r, group, band, adds, deds, []);
   }
   function slipBody(r, group, band, adds, deds, infos) {
-    const st = staffOf(r.employee) || {}, n = Math.max(adds.length, deds.length, 1), loanLeft = sum(eff('longLoans').filter(l => l.employee === r.employee), loanRemain);
+    const st = staffOf(r.employee) || {}, n = Math.max(adds.length, deds.length, 1), loanLeft = loanBalAt(r.employee, r.month);
     return `<div class="slip"><div class="slip-head"><div><b>${esc(appName())}</b><small>${esc(group)}</small></div><div class="slip-title">مفردات الراتب الشهري<span>${esc(monthLabel(r.month, true))}</span></div><div class="slip-no">${esc(r.no || '')}</div></div>
       <div class="slip-emp"><span>الاسم: <b>${esc(r.employee)}</b></span><span>الكود: <b>${esc(st.code || '—')}</b></span><span>الإدارة: <b>${esc(st.department || '—')}</b></span><span>الوظيفة: <b>${esc(st.job || '—')}</b></span>${infos.map(([h, v]) => `<span>${esc(h)}: <b>${esc(typeof v === 'number' ? num(v) : v)}</b></span>`).join('')}</div>
       <table class="slip-t"><thead><tr><th>الاستحقاقات</th><th>المبلغ</th><th>الاستقطاعات</th><th>المبلغ</th></tr></thead><tbody>
