@@ -1618,3 +1618,6 @@ tbody tr:hover td { background: #f7f9fc; }
 #printArea .a5-info td.b { background: #4a86c8; color: #fff; }
 #printArea .a5-body th { background: #4a86c8 !important; color: #fff !important; padding: .8mm; text-align: center; }
 #printArea .a5-body td { padding: 0 1.5mm; height: 3.65mm; line-height: 1.15; font-size: 7.8pt; }
+/* صندوق طريقة الصرف + رصيد السلف قبل/بعد الخصم (3 أسطر) */
+.a5-boxes { gap: .7mm; }
+.a5-boxes .a5-kv span, .a5-boxes .a5-kv b { padding: .35mm 1.5mm; font-size: 8.3pt; line-height: 1.25; }

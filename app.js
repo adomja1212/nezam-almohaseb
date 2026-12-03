@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 21:13 · c0266ed';
+  const APP_VERSION = '03/12/2026 21:23 · 3b69233';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3259,7 +3259,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const M = slipTplMap(group, SH), st = staffOf(r.employee) || {};
     const cell = id => { const cs = M[id] || []; if (!cs.length) return ''; const vs = cs.map(c => r.sheet?.[c]).filter(v => v !== '' && v != null);
       if (!vs.length) return ''; if (vs.every(v => typeof v === 'number' || isFinite(+v))) { const t = vs.reduce((a, v) => a + (+v || 0), 0); return slipFmt(cs.length > 1 ? Math.round(t * 100) / 100 : typeof vs[0] === 'number' ? vs[0] : t); } return vs.join(' '); };
-    const hd = k => cell('head:' + k), loanLeft = loanBalAt(r.employee, r.month);
+    const hd = k => cell('head:' + k), loanLeft = loanBalAt(r.employee, r.month), loanBefore = Math.round((loanLeft + (+r.loanInst || 0)) * 100) / 100;
     const pay = hd('pay') || st.payMethod || '', payTxt = /بنك/.test(pay) ? 'حساب بنكي' : /خزين/.test(pay) ? 'خزينة' : pay;
     const net = hd('net') !== '' ? +hd('net') : payNet(r);
     const rows = Math.max(...['add', 'ded', 'eff1', 'eff2'].map(k => SLIP_TPL[k].length));
@@ -3267,7 +3267,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     return `<div class="a5"><div class="a5-top">
         <div class="a5-kv a5-m"><span class="y">م</span><b>${esc(hd('m') || r.sheetRow || '')}</b></div>
         <div class="a5-title"><h2>${esc(appName())}${db.settings.address ? ` (${esc(db.settings.address)})` : ''}</h2><div>مفردات الراتب الشهري ( شهر ${esc(monthLabel(r.month, true))} )</div></div>
-        <div class="a5-boxes"><div class="a5-kv"><span class="y">طريقة الصرف</span><b>${esc(payTxt)}</b></div><div class="a5-kv"><span class="y">رصيد السلف الطويلة</span><b>${num(loanLeft)}</b></div></div></div>
+        <div class="a5-boxes"><div class="a5-kv"><span class="y">طريقة الصرف</span><b>${esc(payTxt)}</b></div><div class="a5-kv"><span class="y">رصيد السلف قبل الخصم</span><b>${num(loanBefore)}</b></div><div class="a5-kv"><span class="y">رصيد السلف بعد الخصم</span><b>${num(loanLeft)}</b></div></div></div>
       <table class="a5-info"><tr><th>كود الموظف</th><td>${esc(hd('code') || r.empCode || st.code || '')}</td><th>إسم الموظف</th><td>${esc(r.employee)}</td><th>الوظيفة</th><td>${esc(hd('job') || st.job || '')}</td></tr>
         <tr><th>القسم</th><td>${esc(hd('dept') || st.department || '')}</td><th>الموقع</th><td>${esc(hd('loc') || st.location || '')}</td><th>مركز التكلفة</th><td>${esc(hd('cc') || st.costCenter || st.site || '')}</td></tr>
         <tr><th>الموقف الاداري</th><td class="b">${esc(hd('state') || (st.status === 'موقوف' ? 'موقوف' : 'موجود'))}</td><th>شهر الراتب</th><td>${esc(monthLabel(r.month, true))}</td><th>القطاع</th><td>${esc(hd('sector') || st.sector || '')}</td></tr></table>
@@ -3392,10 +3392,14 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // ---------- دفتر سركي المرتبات / دفتر السلف الطويلة: كشف حساب لكل موظف ----------
   function renderStaffLedger(kind) {
     const P = kind === 'pay', SL = state.staffLedger ||= {};
-    const pay = eff('payroll'), loans = eff('longLoans');
+    // دفتر السلف: الوقوف على رصيد شهر محدد — لا تدخل حركات ولا أقساط ما بعد هذا الشهر
+    const LM = !P && SL.loanMonth ? SL.loanMonth : '', LEnd = LM ? LM + '-31' : '';
+    const pay = eff('payroll').filter(r => !LM || r.month <= LM), loans = eff('longLoans').filter(r => !LEnd || !r.date || r.date <= LEnd);
+    const months = !P ? [...new Set(eff('payroll').map(r => r.month).filter(Boolean))].sort().reverse() : [];
     const names = [...new Set((P ? pay : [...loans, ...pay.filter(r => +r.loanInst)]).map(r => r.employee).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar'));
     const sel = names.includes(SL[kind]) ? SL[kind] : '';
     const pick = `<div class="ledger-pick"><select class="input" id="slPick"><option value="">— كل الموظفين (ملخص) —</option>${names.map(n => `<option ${n === sel ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      ${!P ? `<select class="input" id="slMonth" title="الرصيد حتى نهاية شهر"><option value="">الرصيد حتى الآن</option>${months.map(m => `<option value="${m}" ${m === LM ? 'selected' : ''}>الرصيد حتى نهاية ${esc(monthLabel(m, true))}</option>`).join('')}</select>` : ''}
       <button class="btn ghost" data-print-page>${icons.print}طباعة</button></div>`;
     const grp = n => staffOf(n)?.group || pay.find(r => r.employee === n)?.group || loans.find(r => r.employee === n)?.group || '';
     let body;
@@ -3405,7 +3409,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         const l = loans.filter(r => r.employee === n), ob = sum(l.filter(r => r.kind === 'رصيد افتتاحي'), r => +r.amount || 0), out = sum(l.filter(r => !r.kind || r.kind === 'منصرف'), r => +r.amount || 0),
           inn = sum(l.filter(loanIn), r => +r.amount || 0), ded = sum(pay.filter(r => r.employee === n), r => +r.loanInst || 0);
         return [n, grp(n), l.length, ob, out, inn, ded, ob + out - inn - ded]; });
-      const head = P ? ['الموظف', 'الفئة', 'عدد الشهور', 'الإجمالي', 'الاستقطاعات', 'الصافي المستحق', 'المصروف', 'الرصيد (غير مصروف)'] : ['الموظف', 'الفئة', 'عدد الحركات', 'رصيد افتتاحي', 'منصرف (سلف)', 'وارد (سداد)', 'أقساط مخصومة من السركي', 'الرصيد'];
+      const head = P ? ['الموظف', 'الفئة', 'عدد الشهور', 'الإجمالي', 'الاستقطاعات', 'الصافي المستحق', 'المصروف', 'الرصيد (غير مصروف)'] : ['الموظف', 'الفئة', 'عدد الحركات', 'رصيد افتتاحي', 'صرف (سلف)', 'رد (سداد نقدي)', 'خصم من المرتبات', 'رصيد الموظف'];
       const tot = head.map((h, i) => i < 2 ? '' : sum(rows, r => +r[i] || 0));
       body = `<div class="table-wrap"><table><thead><tr>${head.map((h, i) => `<th class="${i > 1 ? 'num' : ''}">${h}</th>`).join('')}</tr></thead>
         <tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td class="${i > 1 ? 'num' : ''}">${i === 0 ? `<button type="button" class="link-btn" data-sl="${esc(v)}">${esc(v)}</button>` : i === 2 ? num(v) : i > 2 ? money(v) : esc(v)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}" class="empty">لا توجد سجلات</td></tr>`}</tbody>
@@ -3426,9 +3430,10 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       body = statementHTML(ob, rows, { inc: 'منصرف', dec: 'وارد / قسط', summary: [['الفئة', esc(grp(sel) || '—')], ['رصيد افتتاحي', money(ob)], ['المنصرف', money(tot - ob)], ['الوارد والأقساط', money(ded)], ['الرصيد', money(tot - ded)], ['القسط القادم', money(loanDue(sel, ''))]] });
     }
     content.innerHTML = `<div class="card"><div class="card-head"><div><h3>${P ? 'دفتر سركي المرتبات' : 'دفتر السلف الطويلة'}${sel ? `: ${esc(sel)}` : ''}</h3>
-      <div class="sub">${sel ? 'كشف حساب الموظف برصيد متحرك' : 'ملخص كل الموظفين — اختر موظفاً لعرض كشف حسابه'}</div></div><div class="spacer"></div>${pick}</div>
+      <div class="sub">${sel ? 'كشف حساب الموظف برصيد متحرك' : 'ملخص كل الموظفين — اختر موظفاً لعرض كشف حسابه'}${LM ? ` · <b>حتى نهاية ${esc(monthLabel(LM, true))}</b> (بدون حركات وأقساط ما بعده)` : ''}</div></div><div class="spacer"></div>${pick}</div>
       <div class="card-body">${body}</div></div>`;
     $('#slPick').onchange = e => { SL[kind] = e.target.value; renderPage(); };
+    $('#slMonth')?.addEventListener('change', e => { SL.loanMonth = e.target.value; renderPage(); });
     $$('[data-sl]', content).forEach(b => b.onclick = () => { SL[kind] = b.dataset.sl; renderPage(); });
     $$('[data-go]', content).forEach(b => b.onclick = () => goTo(b.dataset.go, b.dataset.q));
   }
