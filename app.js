@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 18:31 · 6b44bfc';
+  const APP_VERSION = '03/12/2026 18:42 · 35ccbe8';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -1447,7 +1447,9 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       C('costType', 'نوع التكلفة', { render: plain, input: 'select', options: () => COST_TYPES }),
       C('hireDate', 'تاريخ التعيين', D), C('salary', 'الراتب الأساسي', { ...M, total: true }),
       C('onLeave', 'الحالة اليوم', { compute: r => db.leaves.some(l => l.employee === r.name && l.status === 'معتمدة' && l.from <= today() && l.to >= today()) ? 'إجازة' : r.status, render: pill }),
-      C('status', 'حالة التعاقد', { ...status('نشط', 'موقوف'), formOnly: true })] },
+      C('status', 'حالة التعاقد', { ...status('نشط', 'موقوف'), formOnly: true }),
+      C('natId', 'الرقم القومي', { optional: true, formOnly: true }), C('phone', 'رقم الموبايل', { optional: true, formOnly: true }), C('bank', 'رقم الحساب البنكي', { optional: true, formOnly: true }),
+      C('location', 'الموقع', { optional: true, formOnly: true }), C('sector', 'القطاع', { optional: true, formOnly: true }), C('payMethod', 'طريقة صرف الراتب', { optional: true, formOnly: true, input: 'select', allowEmpty: '—', options: opt('خزينه', 'بنك') })] },
     attendance: { title: 'الحضور والانصراف', sub: 'سجل الحضور اليومي للموظفين', single: 'سجل حضور', filter: 'status', cols: [
       C('no', 'رقم الحركة', CODE),
       C('date', 'التاريخ', D), C('employee', 'الموظف / العامل', { input: 'select', options: staffNames, full: true }),
@@ -2984,23 +2986,39 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   }
 
   // ---------- إضافة شهر من شيت Excel: قراءة الأعمدة تلقائياً ----------
-  const SK_FIELDS = [
+  // أعمدة البيانات (نص): تُحفظ في قاعدة بيانات الموظفين
+  const SK_INFO = [
     ['code', 'كود الموظف', h => /كود|رقم الموظف|الرقم الوظيفي|رقم وظيفي/.test(h)],
-    ['dept', 'الإدارة / القسم', h => /^(الاداره|اداره|القسم|قسم|الاداره \/ القسم|الموقع)$/.test(h)],
-    ['job', 'الوظيفة', h => /^(الوظيفه|وظيفه|المسمي الوظيفي)$/.test(h)],
+    ['natId', 'الرقم القومي', h => /قومي/.test(h)],
+    ['bank', 'رقم الحساب البنكي', h => /حساب.*بنك|بنك.*حساب|رقم الحساب|الايبان|iban/.test(h)],
+    ['phone', 'رقم الموبايل', h => /تليفون|موبايل|هاتف|محمول/.test(h) && !/باقه/.test(h)],
     ['employee', 'اسم الموظف', h => /اسم|^الموظف$|^العامل$/.test(h) && !/كود/.test(h)],
-    ['loanInst', 'قسط السلفة الطويلة', h => /سلف.*طويل|طويل.*سلف|قسط|قرض/.test(h)],
-    ['advance', 'سلفة شهرية', h => /سلف/.test(h)],
-    ['basic', 'الأساسي', h => /اساسي/.test(h) && !/اجمالي/.test(h)],
-    ['overtime', 'الإضافي', h => /^(ال)?اضافي$|ساعات اضافي|اضافي/.test(h) && !/اضافات/.test(h)],
-    ['penalties', 'الجزاءات والغياب', h => /جزاء|غياب/.test(h)],
-    ['deductions', 'التأمينات', h => /تامين|ضريب/.test(h)],
+    ['dept', 'القسم / الإدارة', h => /^(ال)?(قسم|اداره|ادارات|الاداره \/ القسم)$/.test(h)],
+    ['job', 'الوظيفة', h => /^(ال)?وظيفه$|المسمي الوظيفي/.test(h)],
+    ['location', 'الموقع', h => /^(ال)?موقع$/.test(h)],
+    ['sector', 'القطاع', h => /^(ال)?قطاع$/.test(h)],
+    ['cc', 'مركز التكلفة', h => /مركز التكلفه/.test(h)],
+    ['payMethod', 'مرحلة / طريقة صرف الراتب', h => /صرف الراتب|طريقه الصرف/.test(h)],
+    ['insurer', 'منشأة التأمين', h => /منشا.*تامين/.test(h)],
+    ['state', 'الموقف الإداري', h => /الموقف/.test(h)]];
+  // أعمدة المبالغ: الأساسي والإجماليات عمود واحد، وباقي البنود يُجمع كل عمود في بنده ويظهر باسمه في السركي
+  const SK_MONEY = [
+    ['sumAdd', 'إجمالي الإضافات (مراجعة)', h => /اجمالي.*اضاف/.test(h)],
+    ['sumDed', 'إجمالي الاستقطاعات (مراجعة)', h => /اجمالي.*(استقطاع|خصم)/.test(h)],
     ['net', 'صافي الراتب', h => /صافي/.test(h)],
-    ['gross', 'إجمالي الراتب', h => /اجمالي|الاجمالي/.test(h) && !/استقطاع|اضافات|خصم|صافي/.test(h)],
-    ['sumAdd', '(إجمالي الإضافات — للمراجعة)', h => /اجمالي.*اضافات/.test(h)],
-    ['sumDed', '(إجمالي الاستقطاعات — للمراجعة)', h => /اجمالي.*(استقطاع|خصم)/.test(h)],
-    ['allowances', 'البدلات والحوافز', h => /بدل|حافز|حوافز/.test(h)]];
-  const SK_DED_RX = /خصم|استقطاع|جزاء|غياب|سلف|تامين|ضريب|قسط|غرام|نقص/;
+    ['gross', 'إجمالي الراتب', h => /اجمالي|الاجمالي/.test(h)],
+    ['basic', 'الأساسي', h => /اساسي/.test(h)],
+    ['loanInst', 'خصم السلف الطويلة', h => /سلف.*طويل|طويل.*سلف|قسط|قرض/.test(h)],
+    ['advance', 'السلف الشهرية', h => /سلف/.test(h)],
+    ['deductions', 'التأمينات والضرائب', h => /تامين|ضريب/.test(h)],
+    ['penalties', 'الجزاءات والغياب', h => /جزاء|غياب/.test(h)],
+    ['overtime', 'الإضافي', h => /اضافي/.test(h) && !/اضافات/.test(h)],
+    ['allowances', 'البدلات والحوافز', h => /بدل|حافز|حوافز|مكافا|منحه/.test(h)]];
+  const SK_SINGLE = ['sumAdd', 'sumDed', 'net', 'gross', 'basic'];
+  const SK_DED_RX = /خصم|استقطاع|جزاء|غياب|سلف|تامين|ضريب|قسط|غرام|نقص|مرضي|بنصف اجر|بدون اجر/;
+  // أعمدة عدد (أيام / ساعات / أجازات) ليست مبالغ — إلا لو مكتوب فيها "قيمة مالية"
+  const skCount = h => !/قيمه ماليه|(^|\s|\()مالي($|\s|\))|قيمه$/.test(h) && /ايام|يوم|اجاز|مؤثرات|ساعات|ساعه|حضور|نسبه|%|عدد/.test(h);
+  const skSkip = h => /^(م|مسلسل|المسلسل|ن|#|رقم|الرقم)$/.test(h);
   function sarkiParse(X, wb) {
     let best = null;
     wb.SheetNames.forEach(sn => {
@@ -3009,32 +3027,56 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         const hs = (aoa[i] || []).map(v => normAr(v)), nameCol = hs.findIndex(h => /اسم|^الموظف$|^العامل$/.test(h) && !/كود/.test(h));
         if (nameCol < 0 || hs.filter(Boolean).length < 3) continue;
         const rows = aoa.slice(i + 1).filter(r => String(r[nameCol] ?? '').trim() && !/اجمالي|المجموع|الاجمالي/.test(normAr(r[nameCol])));
-        if (!best || rows.length > best.rows.length) best = { sheet: sn, hrow: i + 1, heads: aoa[i].map(v => String(v ?? '').trim()), hs, rows };
+        if (!best || rows.length > best.rows.length) best = { sheet: sn, hrow: i + 1, heads: aoa[i].map(v => String(v ?? '').replace(/\s+/g, ' ').trim()), hs, rows };
         break;
       }
     });
     if (!best) throw new Error('لم يُعثر على صف عناوين فيه عمود «الاسم» أو «اسم الموظف»');
-    const map = {}, used = new Set();
-    best.hs.forEach((h, c) => { if (!h) return; const f = SK_FIELDS.find(([k, , t]) => !(k in map) && t(h)); if (f) { map[f[0]] = c; used.add(c); } });
     const numOf = v => { if (typeof v === 'number') return v; const t = String(v ?? '').replace(/[,\s٬]/g, '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/^\((.*)\)$/, '-$1'); return t === '' || t === '-' ? null : isFinite(+t) ? +t : null; };
-    const extras = best.heads.map((h, c) => [h, c]).filter(([h, c]) => h && !used.has(c) && !/^(م|مسلسل|المسلسل|ن|#|رقم|عدد ايام|ايام|عدد الايام|الرقم القومي|رقم الحساب|رقم الموبايل|الموبايل|تليفون)$/.test(normAr(h)) && best.rows.some(r => numOf(r[c]))).map(([h, c]) => ({ n: h, c, k: SK_DED_RX.test(normAr(h)) ? 'd' : 'a' }));
-    return { ...best, map, extras, numOf };
+    // ربط تلقائي لكل عمود (role): i:بيانات / m:مبلغ واحد / a:بند إضافة / d:بند استقطاع / '' تجاهل — ثم يطبَّق ربط المستخدم المحفوظ
+    const roles = {}, taken = new Set(), saved = db.settings.sarkiMap || {}, sumAddC = best.hs.findIndex(h => /اجمالي.*اضاف/.test(h)), sumDedC = best.hs.findIndex(h => /اجمالي.*(استقطاع|خصم)/.test(h));
+    best.hs.forEach((h, c) => { roles[c] = '';
+      if (!h || skSkip(h)) return;
+      const inf = SK_INFO.find(([k, , t]) => !taken.has('i:' + k) && t(h)); if (inf) { roles[c] = 'i:' + inf[0]; taken.add(roles[c]); return; }
+      if (skCount(h) || !best.rows.some(r => typeof r[c] === 'number' || numOf(r[c]))) return;
+      // عمود يبدأ بـ«خصم» أو فيه «استقطاع» لا يكون إضافة أبداً (مثل: خصم باقة محمول إضافية)
+      const isDed = /^خصم|استقطاع/.test(h), f = SK_MONEY.find(([k, , t]) => t(h) && !(SK_SINGLE.includes(k) && taken.has('m:' + k)) && !(isDed && ['overtime', 'allowances'].includes(k)));
+      if (f && SK_SINGLE.includes(f[0])) { roles[c] = 'm:' + f[0]; taken.add(roles[c]); return; }
+      // بند غير معروف: بين «إجمالي الإضافات» و«إجمالي الاستقطاعات» = استقطاع، وإلا حسب اسمه
+      const k = f ? (['loanInst', 'advance', 'deductions', 'penalties'].includes(f[0]) ? 'd' : 'a') : sumAddC >= 0 && c > sumAddC && (sumDedC < 0 || c < sumDedC) ? 'd' : SK_DED_RX.test(h) ? 'd' : 'a';
+      roles[c] = k + ':' + (f?.[0] || (k === 'd' ? 'deductions' : 'allowances')); });
+    best.hs.forEach((h, c) => { if (h && h in saved) roles[c] = saved[h]; });
+    return skApply({ ...best, roles, numOf });
   }
+  function skApply(P) {
+    const info = {}, money = {}, cols = [];
+    Object.entries(P.roles).forEach(([c, r]) => { c = +c; if (!r) return; const [t, k] = r.split(':');
+      if (t === 'i') { if (!(k in info)) info[k] = c; } else if (t === 'm') { if (!(k in money)) money[k] = c; } else cols.push({ n: P.heads[c], c, k: t, f: k }); });
+    return Object.assign(P, { info, money, cols, skipped: P.heads.filter((h, c) => h && !P.roles[c]) });
+  }
+  const SK_ROLES = [['', 'تجاهل — لا يدخل في السركي'],
+    ...SK_INFO.map(([k, l]) => ['i:' + k, 'بيانات: ' + l]),
+    ['m:basic', 'الأساسي'], ['m:gross', 'إجمالي الراتب (مراجعة)'], ['m:net', 'صافي الراتب (مراجعة)'], ['m:sumAdd', 'إجمالي الإضافات (مراجعة)'], ['m:sumDed', 'إجمالي الاستقطاعات (مراجعة)'],
+    ['a:allowances', 'بند إضافة — بدلات وحوافز'], ['a:overtime', 'بند إضافة — إضافي'],
+    ['d:penalties', 'بند استقطاع — جزاءات وغياب'], ['d:deductions', 'بند استقطاع — تأمينات واستقطاعات'], ['d:advance', 'بند استقطاع — سلفة شهرية'], ['d:loanInst', 'بند استقطاع — قسط السلفة الطويلة']];
+  const skCostType = (dept, job) => { const t = normAr(`${dept} ${job}`); return /تسويق|مبيعات|بيع|تسويقي/.test(t) ? 'تسويقية' : /حساب|شئون|شؤون|اداره|اداري|مالي|مشتريات|مخزن|مخازن|امن|سكرتير|قانون|موارد|خزين|مراجع|سائق اداره|مدير عام|علاقات/.test(t) ? 'إدارية' : 'تشغيلية'; };
   function sarkiBuild(P, group, month) {
-    const g = (r, k) => k in P.map ? P.numOf(r[P.map[k]]) : null, txt = (r, k) => k in P.map ? String(r[P.map[k]] ?? '').trim() : '';
-    const staff = allStaff(), find = (name, code) => staff.find(x => code && x.code && String(x.code) === code) || staff.find(x => normAr(x.name) === normAr(name));
+    const txt = (r, k) => k in P.info ? String(r[P.info[k]] ?? '').trim() : '', mv = (r, k) => k in P.money ? P.numOf(r[P.money[k]]) : null;
+    const staff = allStaff(), byCode = new Map(staff.filter(x => x.code).map(x => [String(x.code), x])), byName = new Map(staff.map(x => [normAr(x.name), x]));
+    const r2 = v => Math.round((+v || 0) * 100) / 100;
     return P.rows.map(r => {
-      const name = txt(r, 'employee'), code = txt(r, 'code'), st = find(name, code), items = P.extras.map(x => ({ n: x.n, k: x.k, v: +P.numOf(r[x.c]) || 0 })).filter(x => x.v);
-      const xa = sum(items.filter(x => x.k === 'a'), x => x.v), xd = sum(items.filter(x => x.k === 'd'), x => x.v);
-      const o = { employee: st?.name || name, code: code || st?.code || '', dept: txt(r, 'dept'), job: txt(r, 'job'), st, isNew: !st,
-        allowances: (+g(r, 'allowances') || 0) + xa, overtime: +g(r, 'overtime') || 0, penalties: +g(r, 'penalties') || 0, deductions: (+g(r, 'deductions') || 0) + xd, advance: +g(r, 'advance') || 0 };
-      const gross = g(r, 'gross'), net = g(r, 'net'), li = g(r, 'loanInst');
-      o.basic = g(r, 'basic') ?? (gross != null ? gross - o.allowances - o.overtime + o.penalties : +st?.salary || 0);
-      o.loanInst = li ?? 0;
-      o.items = items; o.diff = 0;
-      if (net != null) { const d = Math.round((payNet(o) - net) * 100) / 100; if (Math.abs(d) >= 1) { o.diff = d; if (d > 0) { o.deductions += d; o.items.push({ n: 'استقطاعات أخرى', k: 'd', v: d }); } else { o.allowances += -d; o.items.push({ n: 'إضافات أخرى', k: 'a', v: -d }); } } }
+      const name = txt(r, 'employee').replace(/\s+/g, ' '), code = txt(r, 'code'), st = (code && byCode.get(code)) || byName.get(normAr(name));
+      const items = P.cols.map(x => ({ n: x.n, k: x.k, f: x.f, v: r2(P.numOf(r[x.c])) })).filter(x => Math.abs(x.v) >= 0.005);
+      const f = k => r2(sum(items.filter(x => x.f === k), x => x.v));
+      const o = { employee: st?.name || name, code: code || st?.code || '', st, isNew: !st, info: Object.fromEntries(SK_INFO.map(([k]) => [k, txt(r, k)])),
+        allowances: f('allowances'), overtime: f('overtime'), penalties: f('penalties'), deductions: f('deductions'), advance: f('advance'), loanInst: f('loanInst'), items, itemsFull: true };
+      const gross = mv(r, 'gross'), net = mv(r, 'net');
+      o.basic = r2(mv(r, 'basic') ?? (gross != null ? gross - o.allowances - o.overtime + o.penalties : +st?.salary || 0));
+      o.diff = 0;
+      if (net != null) { const d = r2(payNet(o) - net); if (Math.abs(d) >= 1) { o.diff = d; if (d > 0) { o.deductions = r2(o.deductions + d); items.push({ n: 'استقطاعات أخرى', k: 'd', f: 'deductions', v: d }); } else { o.allowances = r2(o.allowances - d); items.push({ n: 'إضافات أخرى', k: 'a', f: 'allowances', v: -d }); } } }
       // الشيت بدون عمود السلف الطويلة: القسط المستحق يُحسب من السلف السارية ويُخصم من الصافي
-      o.autoLoan = li == null ? loanDue(o.employee, month) || 0 : 0; o.loanInst += o.autoLoan;
+      o.autoLoan = P.cols.some(x => x.f === 'loanInst') ? 0 : loanDue(o.employee, month) || 0;
+      if (o.autoLoan) { o.loanInst += o.autoLoan; items.push({ n: 'قسط السلفة الطويلة (تلقائي)', k: 'd', f: 'loanInst', v: o.autoLoan }); }
       o.exists = db.payroll.find(p => p.month === month && p.employee === o.employee);
       return o;
     });
@@ -3050,32 +3092,54 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const show = () => {
       const month = $('#smMonth').value; if (!P || !month) return;
       L = sarkiBuild(P, group, month);
-      const mapTxt = SK_FIELDS.filter(([k]) => k in P.map).map(([, l, , ], i) => l).join('، '), nNew = L.filter(o => o.isNew).length, nEx = L.filter(o => o.exists).length, nDiff = L.filter(o => o.diff).length, nAuto = L.filter(o => o.autoLoan).length;
+      const mapTxt = [...SK_INFO.filter(([k]) => k in P.info), ...SK_MONEY.filter(([k]) => k in P.money)].map(([, l]) => l).join('، '), nNew = L.filter(o => o.isNew).length, nEx = L.filter(o => o.exists).length, nDiff = L.filter(o => o.diff).length, nAuto = L.filter(o => o.autoLoan).length;
       const cols = [['basic', 'الأساسي'], ['allowances', 'البدلات والإضافات'], ['overtime', 'الإضافي'], ['penalties', 'الجزاءات'], ['deductions', 'التأمينات والاستقطاعات'], ['advance', 'سلفة شهرية'], ['loanInst', 'قسط السلفة الطويلة']];
       $('#smOut').innerHTML = `<div class="note-box">الورقة «${esc(P.sheet)}» — صف العناوين ${P.hrow} · <b>${L.length}</b> موظف لشهر <b>${esc(month)}</b>
-          <br>الأعمدة المقروءة: ${esc(mapTxt)}${P.extras.length ? `<br>بنود إضافية: ${P.extras.map(x => `${esc(x.n)} (${x.k === 'a' ? 'إضافة' : 'استقطاع'})`).join('، ')}` : ''}
-          ${'loanInst' in P.map ? '<br>✓ عمود خصم السلف الطويلة موجود ويُقرأ من الشيت' : `<br>عمود خصم السلف الطويلة غير موجود — يُحسب تلقائياً من السلف السارية (${nAuto} موظف)`}
+          <br>الأعمدة المقروءة: ${esc(mapTxt)}
+          <br>بنود الإضافات (${P.cols.filter(x => x.k === 'a').length}): ${P.cols.filter(x => x.k === 'a').map(x => esc(x.n)).join('، ') || '—'}
+          <br>بنود الاستقطاعات (${P.cols.filter(x => x.k === 'd').length}): ${P.cols.filter(x => x.k === 'd').map(x => esc(x.n)).join('، ') || '—'}
+          ${P.skipped.length ? `<br><span class="hint">أعمدة أيام/ساعات للعرض فقط (ليست مبالغ): ${P.skipped.length}</span>` : ''}
+          ${P.cols.some(x => x.f === 'loanInst') ? '<br>✓ عمود خصم السلف الطويلة موجود ويُقرأ من الشيت' : `<br>عمود خصم السلف الطويلة غير موجود — يُحسب تلقائياً من السلف السارية (${nAuto} موظف)`}
           ${nNew ? `<br>⚠️ ${nNew} موظف غير موجود في قاعدة البيانات — سيُضاف تلقائياً إلى قاعدة ${esc(group)}` : ''}
           ${nEx ? `<br>⚠️ ${nEx} موظف له سطر في هذا الشهر — سيُستبدل بالشيت الجديد` : ''}
           ${nDiff ? `<br>⚠️ عند ${nDiff} موظف الصافي في الشيت لا يساوي المحسوب — الفرق أُضيف كـ«استقطاعات أخرى / إضافات أخرى»` : '<br>✓ الصافي المحسوب = صافي الشيت'}</div>
+        <details class="sk-map" ${P._mapOpen ? 'open' : ''}><summary>🔗 ربط أعمدة الشيت بنموذج السركي — ${P.heads.filter(Boolean).length} عمود (اضغط لعرض كل الأعمدة وتعديل الربط)</summary>
+          <div class="table-wrap" style="max-height:40vh"><table><thead><tr><th>#</th><th>عمود الشيت</th><th>مثال (أول موظف)</th><th class="num">إجمالي العمود</th><th>يُربط بـ</th></tr></thead>
+          <tbody>${P.heads.map((h, c) => h ? `<tr class="${P.roles[c] ? '' : 'muted'}"><td class="num">${c + 1}</td><td>${esc(h)}</td><td>${esc(String(P.rows[0]?.[c] ?? '').slice(0, 30))}</td>
+            <td class="num">${P.rows.some(r => typeof r[c] === 'number') ? num(sum(P.rows, r => +P.numOf(r[c]) || 0)) : ''}</td>
+            <td><select class="input" data-skrole="${c}">${SK_ROLES.map(([v, l]) => `<option value="${v}" ${P.roles[c] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></td></tr>` : '').join('')}</tbody></table></div>
+          <div class="hint">الربط يُحفظ ويُستخدم تلقائياً في الشهور القادمة لنفس أسماء الأعمدة. كل بند إضافة/استقطاع يظهر باسم عموده في سركي الموظف.</div></details>
         <div class="table-wrap" style="max-height:46vh"><table><thead><tr><th>#</th><th>الموظف</th>${cols.map(([, l]) => `<th class="num">${l}</th>`).join('')}<th class="num">الصافي</th><th></th></tr></thead>
           <tbody>${L.map((o, i) => `<tr><td class="num">${i + 1}</td><td>${esc(o.employee)}${o.code ? ` <small class="hint">${esc(o.code)}</small>` : ''}</td>${cols.map(([k]) => `<td class="num">${money(o[k])}</td>`).join('')}<td class="num"><b>${money(payNet(o))}</b></td>
-            <td>${o.isNew ? pill('جديد') : ''}${o.exists ? pill('استبدال') : ''}${o.autoLoan ? pill('قسط تلقائي') : ''}</td></tr>`).join('')}</tbody>
+            <td>${o.isNew ? pill('جديد') : ''}${o.exists ? pill('استبدال') : ''}${o.autoLoan ? pill('قسط تلقائي') : ''}${o.diff ? `<span class="pill red" title="الفرق بين الصافي المحسوب وصافي الشيت">فرق ${num(o.diff)}</span>` : ''}</td></tr>`).join('')}</tbody>
           <tfoot><tr><td></td><td>الإجمالي</td>${cols.map(([k]) => `<td class="num">${money(sum(L, o => o[k]))}</td>`).join('')}<td class="num">${money(sum(L, payNet))}</td><td></td></tr></tfoot></table></div>
         <div class="toolbar" style="margin-top:10px"><button type="button" class="btn primary" id="smSave">حفظ الشهر (${L.length} موظف)</button></div>`;
+      $('.sk-map').ontoggle = e => { P._mapOpen = e.target.open; };
+      $$('[data-skrole]').forEach(sl => sl.onchange = () => { const c = +sl.dataset.skrole; P.roles[c] = sl.value; skApply(P); P._mapOpen = true;
+        const m = db.settings.sarkiMap ||= {}; m[P.hs[c]] = sl.value; save({ settings: true }); show(); });
       $('#smSave').onclick = () => {
         const bad = L.filter(o => payNet(o) < 0); if (bad.length && !confirm(`${bad.length} موظف الصافي عنده بالسالب (${bad.map(o => o.employee).slice(0, 3).join('، ')}) — متابعة؟`)) return;
-        const box = db.cashboxes.find(b => b.type === 'بنك')?.name || db.cashboxes[0]?.name, t = Object.entries(STAFF).find(([, g]) => g === group)?.[0] || 'employees';
-        let nAdd = 0;
+        const bank = db.cashboxes.find(b => b.type === 'بنك')?.name, cashB = db.cashboxes.find(b => b.type !== 'بنك')?.name || db.cashboxes[0]?.name, t = Object.entries(STAFF).find(([, g]) => g === group)?.[0] || 'employees';
+        let nAdd = 0, nUpd = 0;
+        // قاعدة بيانات الموظفين من الشيت: الجديد يُضاف، والموجود يُحدَّث بأساسي الراتب والوظيفة والقسم وبياناته
+        new Set(L.map(o => o.info.dept).filter(Boolean)).forEach(d => { if (!db.departments.some(x => x.name === d)) db.departments.push({ id: genId(), code: autoNo('departments', 'code'), name: d, manager: '' }); });
         L.forEach(o => {
-          if (o.isNew) { db[t].push({ id: genId(), code: o.code || autoNo(t, 'code'), name: o.employee, ...(STAFF[t] !== group ? { payGroup: group } : {}), department: o.dept || db.departments[0]?.name || '', job: o.job || '', costType: 'إدارية', hireDate: month + '-01', salary: o.basic, status: 'نشط' }); nAdd++; cache = {}; }
-          const vals = { month, group, employee: o.employee, costType: staffOf(o.employee)?.costType || 'إدارية', basic: o.basic, allowances: o.allowances, overtime: o.overtime, penalties: o.penalties, deductions: o.deductions, advance: o.advance, loanInst: o.loanInst, items: o.items, src: 'sheet' };
+          const I = o.info, data = { department: I.dept || o.st?.department || db.departments[0]?.name || '', job: I.job || o.st?.job || '', salary: o.basic,
+            ...Object.fromEntries(['natId', 'phone', 'bank', 'location', 'sector', 'payMethod', 'insurer'].filter(k => I[k]).map(k => [k, I[k]])),
+            ...(I.cc && db.costCenters.some(c => c.name === I.cc) ? { costCenter: I.cc } : I.cc ? { site: I.cc } : {}), status: /ترك|استقال|موقوف|منقطع|فصل/.test(I.state || '') ? 'موقوف' : 'نشط' };
+          if (o.isNew) { db[t].push({ id: genId(), code: o.code || autoNo(t, 'code'), name: o.employee, ...(STAFF[t] !== group ? { payGroup: group } : {}), costType: skCostType(I.dept, I.job), hireDate: month + '-01', ...data }); nAdd++; }
+          else { const rec = (db[o.st._t] || []).find(x => x.id === o.st.id); if (rec) { Object.assign(rec, data, rec.code ? {} : { code: o.code }); nUpd++; } }
+        });
+        cache = {};
+        L.forEach(o => {
+          const box = /بنك/.test(o.info.payMethod || '') && bank ? bank : /خزين/.test(o.info.payMethod || '') && cashB ? cashB : bank || cashB;
+          const vals = { month, group, employee: o.employee, costType: staffOf(o.employee)?.costType || skCostType(o.info.dept, o.info.job), basic: o.basic, allowances: o.allowances, overtime: o.overtime, penalties: o.penalties, deductions: o.deductions, advance: o.advance, loanInst: o.loanInst, items: o.items, itemsFull: true, box, src: 'sheet' };
           const ex = db.payroll.find(p => p.month === month && p.employee === o.employee);
           if (ex) { Object.assign(ex, vals); submitForApproval('payroll', ex, true); }
-          else { const rec = { id: genId(), no: autoNo('payroll', 'no'), ...vals, paid: 'مستحق', box }; db.payroll.push(rec); submitForApproval('payroll', rec, true); }
-          cache = {}; });
+          else { const rec = { id: genId(), no: autoNo('payroll', 'no'), ...vals, paid: 'مستحق' }; db.payroll.push(rec); submitForApproval('payroll', rec, true); } });
+        cache = {};
         (state.sarkiMonth ||= {})[code] = month; save(); closeModal(); renderNav(); renderPage();
-        toast(`تم حفظ سركي ${group} — ${month}: ${L.length} موظف${nAdd ? ` · أُضيف ${nAdd} موظف لقاعدة البيانات` : ''}`, 6000);
+        toast(`تم حفظ سركي ${group} — ${month}: ${L.length} موظف · قاعدة بيانات الموظفين: أُضيف ${nAdd} وحُدِّث ${nUpd}`, 8000);
       };
     };
     $('#smMonth').onchange = show;
@@ -3087,8 +3151,10 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // ---------- سركي الموظف (مفردات الراتب): نسخة للتوقيع / نسخة الموظف ----------
   function slipHTML(r, group, band) {
     const st = staffOf(r.employee) || {}, items = Array.isArray(r.items) ? r.items : [], xa = sum(items.filter(x => x.k === 'a'), x => +x.v), xd = sum(items.filter(x => x.k === 'd'), x => +x.v);
-    const adds = [['الأساسي', +r.basic], ['البدلات والحوافز', (+r.allowances || 0) - xa], ...items.filter(x => x.k === 'a').map(x => [x.n, +x.v]), ['الإضافي', +r.overtime]].filter(([, v], i) => i === 0 || Math.abs(v) >= 0.005);
-    const deds = [['الجزاءات والغياب', +r.penalties], ['التأمينات والاستقطاعات', (+r.deductions || 0) - xd], ...items.filter(x => x.k === 'd').map(x => [x.n, +x.v]), ['سلفة شهرية', +r.advance], ['قسط السلفة الطويلة', +r.loanInst]].filter(([, v]) => Math.abs(v) >= 0.005);
+    const adds = r.itemsFull ? [['الأساسي', +r.basic], ...items.filter(x => x.k === 'a').map(x => [x.n, +x.v])]
+      : [['الأساسي', +r.basic], ['البدلات والحوافز', (+r.allowances || 0) - xa], ...items.filter(x => x.k === 'a').map(x => [x.n, +x.v]), ['الإضافي', +r.overtime]].filter(([, v], i) => i === 0 || Math.abs(v) >= 0.005);
+    const deds = r.itemsFull ? items.filter(x => x.k === 'd').map(x => [x.n, +x.v])
+      : [['الجزاءات والغياب', +r.penalties], ['التأمينات والاستقطاعات', (+r.deductions || 0) - xd], ...items.filter(x => x.k === 'd').map(x => [x.n, +x.v]), ['سلفة شهرية', +r.advance], ['قسط السلفة الطويلة', +r.loanInst]].filter(([, v]) => Math.abs(v) >= 0.005);
     const n = Math.max(adds.length, deds.length, 1), loanLeft = sum(eff('longLoans').filter(l => l.employee === r.employee), loanRemain);
     return `<div class="slip"><div class="slip-head"><div><b>${esc(appName())}</b><small>${esc(group)}</small></div><div class="slip-title">مفردات الراتب الشهري<span>${esc(monthLabel(r.month, true))}</span></div><div class="slip-no">${esc(r.no || '')}</div></div>
       <div class="slip-emp"><span>الاسم: <b>${esc(r.employee)}</b></span><span>الكود: <b>${esc(st.code || '—')}</b></span><span>الإدارة: <b>${esc(st.department || '—')}</b></span><span>الوظيفة: <b>${esc(st.job || '—')}</b></span></div>

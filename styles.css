@@ -1542,3 +1542,8 @@ tbody tr:hover td { background: #f7f9fc; }
   .slips-print .slip-page:last-child { page-break-after: auto; break-after: auto; }
   .slips-print .slip { break-inside: avoid; }
 }
+
+.sk-map { margin: 10px 0; border: 1px solid var(--line, #d9dfe6); border-radius: 10px; padding: 6px 10px; }
+.sk-map > summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+.sk-map tr.muted td { opacity: .55; }
+.sk-map select.input { min-width: 240px; padding: 4px 8px; }
