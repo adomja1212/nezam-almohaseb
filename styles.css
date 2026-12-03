@@ -1563,3 +1563,43 @@ tbody tr:hover td { background: #f7f9fc; }
 .sk-pick { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 12px; border-inline-start: 5px solid #0b4f6c; }
 .sk-pick label { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 15px; color: #0b4f6c; }
 .sk-pick select { min-width: 320px; font-size: 15px; font-weight: 700; }
+
+/* ===== نموذج السركي A5 ===== */
+.a5 { --y: #f2c14e; --bl: #4a86c8; --bd: #222; width: 210mm; height: 148mm; box-sizing: border-box; padding: 6mm 7mm 5mm; background: #fff; color: #000; font-size: 9.2pt; display: flex; flex-direction: column; gap: 2.2mm; font-family: "IBM Plex Sans Arabic", "Cairo", Tahoma, sans-serif; position: relative; }
+.a5-top { display: grid; grid-template-columns: 34mm 1fr 70mm; align-items: center; gap: 3mm; }
+.a5-title { text-align: center; }
+.a5-title h2 { margin: 0 0 1mm; font-size: 11.5pt; font-weight: 800; }
+.a5-title div { font-weight: 800; font-size: 10.5pt; }
+.a5-boxes { display: grid; gap: 1.4mm; }
+.a5-kv { display: grid; grid-template-columns: 1.25fr 1fr; border: 1px solid var(--bd); }
+.a5-kv span, .a5-kv b { padding: 1mm 2mm; text-align: center; font-weight: 800; }
+.a5-kv .y { background: var(--y); border-inline-start: 1px solid var(--bd); }
+.a5-kv span.y { border-inline-start: 0; border-inline-end: 1px solid var(--bd); }
+.a5-m { grid-template-columns: 1fr 1.6fr; font-size: 11pt; }
+.a5 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.a5-info th, .a5-info td { border: 1px solid var(--bd); padding: .8mm 2mm; height: 5.2mm; }
+.a5-info th { text-align: start; font-weight: 800; width: 12%; background: #f3f3f3; white-space: nowrap; }
+.a5-info td { text-align: center; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.a5-info td.b { background: var(--bl); color: #fff; font-weight: 800; }
+.a5-body th { background: var(--bl); color: #fff; font-weight: 800; font-size: 10pt; border: 1px solid var(--bd); padding: .8mm; }
+.a5-body td { border: 1px solid var(--bd); padding: 0 1.5mm; height: 4.25mm; font-size: 8pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.a5-body td.lb { text-align: start; font-weight: 600; }
+.a5-body td.vl { text-align: end; font-weight: 800; font-variant-numeric: tabular-nums; }
+.a5-body col.l { width: 16%; } .a5-body col.v { width: 8%; } .a5-body col.l2 { width: 20.5%; } .a5-body col.v2 { width: 5.5%; }
+.a5-net { background: var(--bl); border: 1.5px solid var(--bd); padding: 1.6mm; display: flex; justify-content: center; }
+.a5-net div { display: grid; grid-template-columns: 34mm 28mm; background: #fff; border: 1px solid var(--bd); }
+.a5-net span, .a5-net b { padding: 1.2mm 3mm; font-weight: 800; font-size: 12pt; }
+.a5-net b { border-inline-start: 1px solid var(--bd); text-align: center; font-size: 13pt; direction: ltr; }
+.a5-sign { display: flex; justify-content: flex-end; min-height: 11mm; }
+.a5-sign .sg { width: 62mm; text-align: center; font-weight: 800; font-size: 9.5pt; line-height: 1.35; }
+.a5-sign .sg i { display: block; border-top: 1px dashed #000; margin-bottom: 1.5mm; }
+.a5-sign .cp { font-size: 13pt; font-weight: 800; color: #444; margin-inline-end: 10mm; align-self: center; }
+.slip-page.a4, .slip-page.a5p { padding: 0; max-width: none; width: 210mm; }
+.slip-page.a4 { height: 297mm; display: flex; flex-direction: column; justify-content: space-between; }
+.a5-cut { border-top: 1px dashed #9aa4b6; height: 0; }
+.slip-prev .slip-page.a4, .slip-prev .slip-page.a5p { zoom: .72; }
+@media print {
+  .slips-print .slip-page.a4, .slips-print .slip-page.a5p { box-shadow: none; margin: 0; }
+  .slips-print .slip-page.a5p { height: 148mm; }
+  .a5 .a5-info td.b, .a5 .a5-body th, .a5 .a5-net, .a5 .y { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

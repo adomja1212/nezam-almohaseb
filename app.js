@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 19:34 · 9e2f0e3';
+  const APP_VERSION = '03/12/2026 19:48 · 2c19c48';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3213,9 +3213,69 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       catch (er) { P = null; $('#smOut').innerHTML = ''; $('#smMsg').textContent = er.message || 'تعذّرت قراءة الملف'; } };
   }
   // ---------- سركي الموظف (مفردات الراتب): نسخة للتوقيع / نسخة الموظف ----------
+  // ---------- نموذج سركي A5 (مفردات الراتب الشهري) — كل بند مربوط بعمود من شيت المرتبات ----------
+  // m = عمود قيمة مالية، d = عمود عدد (أيام/ساعات) — المطابقة تلقائية بالاسم ويمكن تغييرها من «ربط بنود النموذج»
+  const MONEY_RX = /قيمه ماليه/;
+  const SLIP_TPL = {
+    head: [['m', 'م', h => /^(م|مسلسل)$/.test(h)], ['code', 'كود الموظف', h => /كود/.test(h)], ['name', 'إسم الموظف', h => /اسم/.test(h)], ['job', 'الوظيفة', h => /^(ال)?وظيفه$/.test(h)],
+      ['dept', 'القسم', h => /^(ال)?قسم$/.test(h)], ['loc', 'الموقع', h => /^(ال)?موقع$/.test(h)], ['cc', 'مركز التكلفة', h => /مركز التكلفه/.test(h)],
+      ['state', 'الموقف الاداري', h => /الموقف/.test(h)], ['sector', 'القطاع', h => /^(ال)?قطاع$/.test(h)], ['pay', 'طريقة الصرف', h => /صرف الراتب|طريقه الصرف/.test(h)], ['net', 'صافي الراتب', h => /صافي/.test(h)]],
+    add: [['الراتب الأساسي', h => /اساسي/.test(h)], ['بدل طبيعة عمل', h => /طبيعه عمل/.test(h)], ['بدل إشراف', h => /اشراف/.test(h)], ['بدل عدوى محطات', h => /عدوي/.test(h)],
+      ['بدل مكافحة', h => /مكافحه/.test(h)], ['بدل غلاء معيشة', h => /غلاء/.test(h)], ['بدل وجبة', h => /وجبه/.test(h)], ['بدل سكن', h => /بدل سكن/.test(h)], ['بدل اتصال', h => /اتصال/.test(h)],
+      ['بدل انتقال', h => /انتقال/.test(h)], ['بدل مزارع خارجيه', h => /مزارع خارجيه/.test(h)], ['بدل لجنة الشقق', h => /لجنه الشقق/.test(h)],
+      ['إضافي ساعات', h => /اضافي ساعات/.test(h) && MONEY_RX.test(h)], ['قيمه ايام اجازات رسميه', h => /اضافي ايام اجازه رسميه/.test(h) && MONEY_RX.test(h)],
+      ['قيمه ايام اضافي مكافاه', h => /اضافي ايام مكافا/.test(h) && MONEY_RX.test(h)]],
+    ded: [['خصم حصة التأمينات', h => /تامين/.test(h) && !/منشا/.test(h)], ['خصم بنصف أجر', h => /بنصف اجر/.test(h) && MONEY_RX.test(h)], ['خصم غياب', h => /غياب/.test(h) && MONEY_RX.test(h)],
+      ['خصم ساعات', h => /^خصم ساعات/.test(h) && MONEY_RX.test(h)], ['خصم باقة محمول', h => /باقه/.test(h)], ['خصم ايام', h => /خصم ايام جزاء|جزاء/.test(h) && MONEY_RX.test(h)],
+      ['سلف طويلة', h => /سلف.*طويل/.test(h)], ['سلف شهرية', h => /سلف.*شهري/.test(h)], ['خصم مرضي 85%', h => /مرضي.*85/.test(h) && MONEY_RX.test(h)],
+      ['خصم مالي', h => /^خصم مالي$/.test(h)], ['خصم مرضي 75%', h => /مرضي.*75/.test(h) && MONEY_RX.test(h)], ['', () => false], ['قيمة إضافي مالى', h => /اضافي مالي/.test(h)]],
+    eff1: [['الحضور', h => /حضور/.test(h)], ['أجازة شهرية', h => /^اجازه شهريه$/.test(h)], ['أجازة رسمية', h => /^اجازه رسميه$/.test(h)], ['أجازة تجنيد', h => /تجنيد/.test(h)],
+      ['أجازة حج', h => /اجازه حج/.test(h)], ['أجازة حالة وفاة', h => /وفاه/.test(h)], ['أجازة زواج', h => /زواج/.test(h)], ['أجازة وضع', h => /اجازه وضع/.test(h)],
+      ['أجازات مُرحلة', h => /اجازات مرحله/.test(h)], ['أجازات سنوية', h => /سنويه/.test(h)], ['أجازة أبوه', h => /ابوه/.test(h)],
+      ['إضافي أيام أجازة رسمية', h => /^اضافي ايام اجازه رسميه$/.test(h)], ['أجازة امتحانات', h => /امتحانات/.test(h)]],
+    eff2: [['إضافي ساعات نهارية', h => /اضافي ساعات نهاريه/.test(h) && !MONEY_RX.test(h)], ['إضافي ساعات ليلية', h => /اضافي ساعات ليليه/.test(h) && !MONEY_RX.test(h)],
+      ['إضافي ساعات رسمية', h => /اضافي ساعات اجازات رسميه/.test(h) && !MONEY_RX.test(h)], ['خصم أيام', h => /^خصم ايام$/.test(h)], ['خصم ساعات', h => /^خصم ساعات$/.test(h)],
+      ['أجاز مرضي بأجر كامل', h => /مرضي باجر كامل/.test(h)], ['أجاز مرضي بقيمة 85%', h => /مرضي.*85/.test(h) && !MONEY_RX.test(h)], ['أجاز بنصف أجر', h => /بنصف اجر/.test(h) && !MONEY_RX.test(h)],
+      ['أيام غياب', h => /^ايام غياب$/.test(h)], ['أجاز مرضي بقيمة 75%', h => /مرضي.*75/.test(h) && !MONEY_RX.test(h)], ['اجمالي مؤثرات الشهر', h => /مؤثرات/.test(h)]] };
+  const SLIP_SECS = [['add', 'الإستحقاقات'], ['ded', 'الإستقطاعات'], ['eff1', 'مؤثرات الشهر (1)'], ['eff2', 'مؤثرات الشهر (2)'], ['head', 'بيانات الموظف']];
+  // ربط كل بند في النموذج بعمود (أو أكثر) من الشيت: محفوظ لكل نوع مرتبات بأسماء الأعمدة، وإلا تلقائي
+  function slipTplMap(group, SH) {
+    const key = SH.join('|'); slipTplMap.c ||= new Map(); const ck = group + '#' + key + '#' + JSON.stringify(db.settings.slipTpl?.[group] || {}); if (slipTplMap.c.has(ck)) return slipTplMap.c.get(ck);
+    const saved = db.settings.slipTpl?.[group] || {}, hs = SH.map(h => normAr(h)), M = {};
+    Object.entries(SLIP_TPL).forEach(([sec, list]) => list.forEach(([a, b, c]) => { const k = sec === 'head' ? a : b ? a : '', t = sec === 'head' ? c : b; if (!k) return; const id = sec + ':' + k;
+      if (id in saved) { M[id] = (saved[id] || []).map(h => SH.indexOf(h)).filter(i => i >= 0); return; }
+      const all = hs.map((h, i) => h && t(h) ? i : -1).filter(i => i >= 0);
+      M[id] = sec === 'add' && k === 'إضافي ساعات' ? all : all.slice(0, 1); }));
+    slipTplMap.c.set(ck, M); return M;
+  }
+  const slipFmt = v => typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(2)) : String(v ?? '');
+  function slipA5(r, group, band, SH) {
+    const M = slipTplMap(group, SH), st = staffOf(r.employee) || {};
+    const cell = id => { const cs = M[id] || []; if (!cs.length) return ''; const vs = cs.map(c => r.sheet?.[c]).filter(v => v !== '' && v != null);
+      if (!vs.length) return ''; if (vs.every(v => typeof v === 'number' || isFinite(+v))) { const t = vs.reduce((a, v) => a + (+v || 0), 0); return slipFmt(cs.length > 1 ? Math.round(t * 100) / 100 : typeof vs[0] === 'number' ? vs[0] : t); } return vs.join(' '); };
+    const hd = k => cell('head:' + k), loanLeft = sum(eff('longLoans').filter(l => l.employee === r.employee), loanRemain);
+    const pay = hd('pay') || st.payMethod || '', payTxt = /بنك/.test(pay) ? 'حساب بنكي' : /خزين/.test(pay) ? 'خزينة' : pay;
+    const net = hd('net') !== '' ? +hd('net') : payNet(r);
+    const rows = Math.max(...['add', 'ded', 'eff1', 'eff2'].map(k => SLIP_TPL[k].length));
+    const L = (sec, i) => { const x = SLIP_TPL[sec][i]; if (!x || !x[0]) return ['', '']; return [x[0], cell(sec + ':' + x[0])]; };
+    return `<div class="a5"><div class="a5-top">
+        <div class="a5-kv a5-m"><span class="y">م</span><b>${esc(hd('m') || r.sheetRow || '')}</b></div>
+        <div class="a5-title"><h2>${esc(appName())}${db.settings.address ? ` (${esc(db.settings.address)})` : ''}</h2><div>مفردات الراتب الشهري ( شهر ${esc(monthLabel(r.month, true))} )</div></div>
+        <div class="a5-boxes"><div class="a5-kv"><span class="y">طريقة الصرف</span><b>${esc(payTxt)}</b></div><div class="a5-kv"><span class="y">رصيد السلف الطويلة</span><b>${num(loanLeft)}</b></div></div></div>
+      <table class="a5-info"><tr><th>كود الموظف</th><td>${esc(hd('code') || r.empCode || st.code || '')}</td><th>إسم الموظف</th><td>${esc(r.employee)}</td><th>الوظيفة</th><td>${esc(hd('job') || st.job || '')}</td></tr>
+        <tr><th>القسم</th><td>${esc(hd('dept') || st.department || '')}</td><th>الموقع</th><td>${esc(hd('loc') || st.location || '')}</td><th>مركز التكلفة</th><td>${esc(hd('cc') || st.costCenter || st.site || '')}</td></tr>
+        <tr><th>الموقف الاداري</th><td class="b">${esc(hd('state') || (st.status === 'موقوف' ? 'موقوف' : 'موجود'))}</td><th>شهر الراتب</th><td>${esc(monthLabel(r.month, true))}</td><th>القطاع</th><td>${esc(hd('sector') || st.sector || '')}</td></tr></table>
+      <table class="a5-body"><colgroup><col class="l"><col class="v"><col class="l"><col class="v"><col class="l2"><col class="v2"><col class="l2"><col class="v2"></colgroup>
+        <thead><tr><th colspan="2">الإستحقاقات</th><th colspan="2">الإستقطاعات</th><th colspan="4">مؤثرات الشهر</th></tr></thead>
+        <tbody>${Array.from({ length: rows }, (_, i) => `<tr>${['add', 'ded', 'eff1', 'eff2'].map(sec => { const [l, v] = L(sec, i); return `<td class="lb">${esc(l)}</td><td class="vl">${esc(v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table>
+      <div class="a5-net"><div><span>صافي الراتب</span><b>${net.toFixed(2)}</b></div></div>
+      <div class="a5-sign">${band === 'sign' ? `<div class="sg"><i></i>توقيع الموظف<br>استلمت السركي</div>` : `<div class="cp">نسخة الموظف</div>`}</div></div>`;
+  }
+
   function slipHTML(r, group, band) {
     const SH = r.sheet ? sheetHeadsOf(group, r.month) : null;
-    if (SH) { const cfg = slipCfgOf(group, SH, r), pick = k => SH.map((h, c) => [h, r.sheet[c]]).filter(([h, v]) => cfg[h] === k);
+    if (SH) return slipA5(r, group, band, SH);
+    if (false) { const cfg = slipCfgOf(group, SH, r), pick = k => SH.map((h, c) => [h, r.sheet[c]]).filter(([h, v]) => cfg[h] === k);
       const isNum = v => typeof v === 'number' || (v !== '' && v != null && isFinite(+v));
       const adds = pick('a').filter(([h, v], i) => isNum(v) && (Math.abs(+v) >= 0.005 || /اساسي/.test(normAr(h)))).map(([h, v]) => [h, +v]);
       const deds = pick('d').filter(([, v]) => isNum(v) && Math.abs(+v) >= 0.005).map(([h, v]) => [h, +v]);
@@ -3242,32 +3302,39 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const SH = list.some(r => r.sheet) ? sheetHeadsOf(group, month) : null, PREV = 6;
     openInfo(`سركي ${group} — ${month}`, `<div class="toolbar" style="margin-bottom:10px;flex-wrap:wrap">
         <label class="date-f">الموظف <select class="input" id="slEmp"><option value="">كل الموظفين (${list.length})</option>${list.map(r => `<option value="${r.id}" ${r.id === only ? 'selected' : ''}>${esc(r.employee)}</option>`).join('')}</select></label>
-        <label class="date-f">النموذج <select class="input" id="slMode"><option value="both">نسختان — نسخة بتوقيع الموظف + نسخة الموظف</option><option value="sign">نسخة واحدة — بتوقيع الموظف (استلام السركي)</option></select></label>
+        <label class="date-f">النموذج <select class="input" id="slMode"><option value="both">نسختان (A4 = 2 × A5) — نسخة بتوقيع الموظف + نسخة الموظف</option><option value="sign">نسخة واحدة A5 — بتوقيع الموظف (استلمت السركي)</option></select></label>
         <button type="button" class="btn primary" id="slPrint">${icons.print}طباعة / حفظ PDF</button>
-        ${SH && can('payroll', 'e') ? `<button type="button" class="btn ghost" id="slCfg">⚙ بنود السركي (من أعمدة الشيت)</button>` : ''}</div>
+        ${SH && can('payroll', 'e') ? `<button type="button" class="btn ghost" id="slCfg">🔗 ربط بنود السركي بأعمدة الشيت</button>` : ''}</div>
       <div id="slCfgBox" hidden></div><div class="hint" id="slNote"></div>
       <div id="slPrev" class="slip-prev"></div>`);
     const sel = () => { const id = $('#slEmp').value; return id ? list.filter(r => r.id === id) : list; };
     const mode = () => $('#slMode').value;
-    const pages = L => mode() === 'both' ? L.map(r => `<div class="slip-page">${slipHTML(r, group, 'sign')}<div class="slip-cut"></div>${slipHTML(r, group, 'copy')}</div>`).join('')
+    const pages = L => SH ? (mode() === 'both' ? L.map(r => `<div class="slip-page a4">${slipHTML(r, group, 'sign')}<div class="a5-cut"></div>${slipHTML(r, group, 'copy')}</div>`).join('')
+        : L.map(r => `<div class="slip-page a5p">${slipHTML(r, group, 'sign')}</div>`).join(''))
+      : mode() === 'both' ? L.map(r => `<div class="slip-page">${slipHTML(r, group, 'sign')}<div class="slip-cut"></div>${slipHTML(r, group, 'copy')}</div>`).join('')
       : Array.from({ length: Math.ceil(L.length / 2) }, (_, i) => `<div class="slip-page">${L.slice(i * 2, i * 2 + 2).map(r => slipHTML(r, group, 'sign')).join('<div class="slip-cut"></div>')}</div>`).join('');
     const prev = () => { const L = sel(); $('#slPrev').innerHTML = pages(L.slice(0, PREV));
       $('#slNote').textContent = L.length > PREV ? `معاينة أول ${PREV} — الطباعة تشمل ${L.length} موظف (${mode() === 'both' ? L.length + ' صفحة' : Math.ceil(L.length / 2) + ' صفحة'})` : ''; };
     $('#slMode').onchange = prev; $('#slEmp').onchange = prev; prev();
     $('#slCfg')?.addEventListener('click', () => {
       const box = $('#slCfgBox'); if (!box.hidden) { box.hidden = true; return; }
-      const cfg = { ...slipCfgOf(group, SH, list[0]) }, r0 = list.find(r => r.sheet);
-      box.innerHTML = `<div class="sk-map" style="display:block"><b>اختر بنود السركي من أعمدة شيت المرتبات</b> — لكل عمود: استحقاق أو استقطاع أو بيان يظهر في بيانات الموظف، أو لا يظهر. يُحفظ لكل شهور ${esc(group)}.
-        <div class="table-wrap" style="max-height:38vh"><table><thead><tr><th>#</th><th>عمود الشيت</th><th>مثال</th><th>في السركي</th></tr></thead><tbody>
-        ${SH.map((h, c) => h ? `<tr><td class="num">${c + 1}</td><td>${esc(h)}</td><td>${esc(String(r0?.sheet?.[c] ?? '').slice(0, 24))}</td><td><select class="input" data-slk="${esc(h)}">${SLIP_KINDS.map(([v, l]) => `<option value="${v}" ${(cfg[h] || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>` : '').join('')}</tbody></table></div>
-        <div class="toolbar" style="margin-top:8px"><button type="button" class="btn primary" id="slCfgSave">حفظ بنود السركي</button><button type="button" class="btn ghost" id="slCfgReset">الرجوع للبنود التلقائية</button></div></div>`;
+      const M = slipTplMap(group, SH), r0 = list.find(r => r.sheet), sel = {}; Object.entries(M).forEach(([id, cs]) => { sel[id] = cs.map(c => SH[c]); });
+      const opts = cur => `<option value="">— فارغ —</option>` + SH.map((h, c) => h ? `<option value="${esc(h)}" ${cur.includes(h) ? 'selected' : ''}>${c + 1}. ${esc(h)}</option>` : '').join('');
+      box.innerHTML = `<div class="sk-map" style="display:block"><b>ربط كل بند في نموذج السركي بعمود من شيت المرتبات</b> — يُحفظ لكل شهور ${esc(group)}. (بند «إضافي ساعات» = مجموع عمودين أو أكثر: اختر بـ Ctrl)
+        <div class="table-wrap" style="max-height:42vh"><table><thead><tr><th>القسم</th><th>البند في السركي</th><th>عمود الشيت</th><th>القيمة (أول موظف)</th></tr></thead><tbody>
+        ${SLIP_SECS.flatMap(([sec, sl]) => SLIP_TPL[sec].filter(x => x[0]).map(x => { const k = x[0], id = sec + ':' + k, lbl = sec === 'head' ? x[1] : k;
+          return `<tr><td class="hint">${sl}</td><td><b>${esc(lbl)}</b></td><td><select class="input" data-tpl="${esc(id)}" ${id === 'add:إضافي ساعات' ? 'multiple size="3"' : ''}>${opts(sel[id] || [])}</select></td><td>${esc(String((M[id] || []).map(c => r0?.sheet?.[c]).filter(v => v !== '' && v != null).join(' + ')).slice(0, 28))}</td></tr>`; })).join('')}</tbody></table></div>
+        <div class="toolbar" style="margin-top:8px"><button type="button" class="btn primary" id="slCfgSave">حفظ الربط</button><button type="button" class="btn ghost" id="slCfgReset">الرجوع للربط التلقائي</button></div></div>`;
       box.hidden = false;
-      $$('[data-slk]', box).forEach(x => x.onchange = () => { cfg[x.dataset.slk] = x.value; db.settings.slipCols = { ...(db.settings.slipCols || {}), [group]: cfg }; prev(); });
-      $('#slCfgSave').onclick = () => { db.settings.slipCols = { ...(db.settings.slipCols || {}), [group]: cfg }; save({ settings: true }); box.hidden = true; prev(); toast('تم حفظ بنود السركي'); };
-      $('#slCfgReset').onclick = () => { const m = { ...(db.settings.slipCols || {}) }; delete m[group]; db.settings.slipCols = m; save({ settings: true }); box.hidden = true; prev(); };
+      const apply = () => { const o = {}; $$('[data-tpl]', box).forEach(x => { o[x.dataset.tpl] = [...x.selectedOptions].map(op => op.value).filter(Boolean); }); db.settings.slipTpl = { ...(db.settings.slipTpl || {}), [group]: o }; };
+      $$('[data-tpl]', box).forEach(x => x.onchange = () => { apply(); prev(); });
+      $('#slCfgSave').onclick = () => { apply(); save({ settings: true }); box.hidden = true; prev(); toast('تم حفظ ربط بنود السركي'); };
+      $('#slCfgReset').onclick = () => { const m = { ...(db.settings.slipTpl || {}) }; delete m[group]; db.settings.slipTpl = m; save({ settings: true }); box.hidden = true; prev(); };
     });
     $('#slPrint').onclick = () => { const area = $('#printArea'); area.innerHTML = `<div class="slips-print">${pages(sel())}</div>`; document.body.classList.add('printing');
-      const done = () => { document.body.classList.remove('printing'); area.innerHTML = ''; window.removeEventListener('afterprint', done); };
+      // مقاس الورق: نسخة واحدة A5 أفقي، ونسختان A4 رأسي (نصفين A5)
+      const ps = document.createElement('style'); ps.id = 'slipPageSize'; ps.textContent = SH ? `@page { size: ${mode() === 'both' ? 'A4 portrait' : 'A5 landscape'}; margin: 0; }` : ''; document.head.appendChild(ps);
+      const done = () => { document.body.classList.remove('printing'); area.innerHTML = ''; ps.remove(); window.removeEventListener('afterprint', done); };
       window.addEventListener('afterprint', done); setTimeout(() => { window.print(); setTimeout(done, 500); }, 50); };
   }
 
