@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 00:20 · f8736b4';
+  const APP_VERSION = '04/12/2026 00:30 · 3ae4597';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -508,6 +508,10 @@
   const loanIn = l => l.kind === 'وارد';
   // سطور سركي الموظف: بالاسم أو بكود الموظف في نفس الفئة (لو الاسم في الشيت مكتوب بشكل مختلف)
   // حركة سلفة طويلة تخص الموظف: بكود الموظف (الأساس) أو بالاسم
+  // موظف «موجود» للسلف الطويلة: كوده في أحدث شيت مرتبات لفئته، أو كوده N (اتسجل غير موجود)
+  const latestCodes = group => memo('lc:' + group, () => { const P = db.payroll.filter(r => r.month && (r.group || staffOf(r.employee)?.group) === group); if (!P.length) return null;
+    const L = P.map(r => r.month).sort().pop(); return new Set(P.filter(r => r.month === L).flatMap(r => [r.empCode, r.sheetCode]).filter(v => v != null && v !== '').map(v => String(v).trim())); });
+  const loanStaffOk = x => { const c = String(x.code ?? '').trim(); if (/^N\d{5}$/.test(c)) return true; const L = latestCodes(x.group); return !L || L.has(c); };
   const empKeys = emp => memo('ek:' + emp, () => new Set(allStaff().filter(x => x.name === emp && x.code != null && String(x.code).trim()).map(x => (x.group || '') + '|' + String(x.code).trim())));
   // الحركة اللي معاها كود: تتبع الكود فقط (حتى لو الاسم متكرر)، والحركة القديمة بدون كود: بالاسم
   const loanOf = (l, emp) => { const lc = String(l.empCode ?? '').trim(), ks = empKeys(emp);
@@ -4748,15 +4752,21 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       try {
         // ملف فيه «كود الموظف»: الموظف يُحدَّد بالكود (داخل فئة المرتبات) قبل الاسم — نفس توحيد السركي بالكود
         const byCode = colIdx.empCode >= 0 && colIdx.employee >= 0 ? (() => { const cd = AR_DIGITS(r[colIdx.empCode] ?? '').trim(), g = colIdx.group >= 0 ? String(r[colIdx.group] ?? '').trim() : '';
-          const fn = normAr(String(r[colIdx.employee] ?? '').replace(/\s+/g, ' ').trim()), cand = cd ? allStaff().filter(x => (String(x.code ?? '').trim() === cd || String(x.oldCode ?? '').trim() === cd) && (!g || x.group === g)) : [];
+          const fn = normAr(String(r[colIdx.employee] ?? '').replace(/\s+/g, ' ').trim());
+          // السلف الطويلة تُقرأ على أحدث شيت مرتبات: الموظف «موجود» لو كوده في أحدث شيت، أو اتحول قبل كده لكود N
+          const ok = x => t !== 'longLoans' || loanStaffOk(x);
+          const cand = cd ? allStaff().filter(x => ok(x) && (String(x.code ?? '').trim() === cd || String(x.oldCode ?? '').trim() === cd) && (!g || x.group === g)) : [];
           // الكود الحالي أو القديم (موظف اتحول لكود N) — والأولوية للاسم المطابق أو القريب
-          const hit = cand.find(x => String(x.code ?? '').trim() === cd && nameSim(x.name, fn)) || cand.find(x => nameSim(x.name, fn)) || cand.find(x => String(x.code ?? '').trim() === cd) || null;
+          let hit = cand.find(x => String(x.code ?? '').trim() === cd && nameSim(x.name, fn)) || cand.find(x => nameSim(x.name, fn)) || null;
+          if (!hit && cand.length) { if (t === 'longLoans') out.conflict = `الكود ${cd} في أحدث شيت لـ «${cand[0].name}» — الاسم في الملف مختلف تماماً`; else hit = cand.find(x => String(x.code ?? '').trim() === cd) || null; }
           // الكود لموظف باسم مختلف تماماً والاسم موجود عند موظف آخر: الاسم أدق (كود مكرر أو قديم)
-          const byNm = hit && fn && normAr(hit.name) !== fn ? allStaff().find(x => normAr(x.name) === fn) : null;
+          const byNm = (!hit || normAr(hit.name) !== fn) && fn ? allStaff().find(x => ok(x) && normAr(x.name) === fn && (t !== 'longLoans' || !cd || !String(x.code ?? '').trim() || String(x.code).trim() === cd || String(x.oldCode ?? '').trim() === cd)) : null;
           return byNm || hit; })() : null;
         // سلف طويلة لموظف غير موجود في البرنامج (لا بالكود ولا بالاسم): يُضاف تلقائياً بكود N00001… ومعناه «موظف غير موجود»
         const nfName = t === 'longLoans' && colIdx.employee >= 0 && !byCode ? String(r[colIdx.employee] ?? '').replace(/\s+/g, ' ').trim() : '';
-        if (nfName && !allStaff().some(x => normAr(x.name) === normAr(nfName))) {
+        // موظف قديم مسجل بكود عادي لكنه مش في أحدث شيت: يتحول هو نفسه لكود N (بدل موظف جديد بنفس الاسم)
+        const stale = nfName ? allStaff().find(x => !loanStaffOk(x) && nameSim(x.name, nfName)) : null;
+        if (nfName && (stale || !allStaff().some(x => normAr(x.name) === normAr(nfName)))) {
           const N = nfPlan || (nfPlan = (() => { const used = new Set(allStaff().map(x => String(x.code ?? '').trim()));
             if (colIdx.empCode >= 0) sheet.slice(1).forEach(x => { const c = AR_DIGITS(x[colIdx.empCode] ?? '').trim(); if (/^N\d{5}$/.test(c)) used.add(c); });
             return { used, byName: new Map(), next: 1 }; })());
@@ -4766,10 +4776,10 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
             else { while (N.used.has('N' + String(N.next).padStart(5, '0'))) N.next++; code = 'N' + String(N.next).padStart(5, '0'); N.used.add(code); }
             N.byName.set(k, code); }
           const g = colIdx.group >= 0 ? String(r[colIdx.group] ?? '').trim() : '';
-          out.newStaff = { name: nfName, code, group: Object.values(STAFF).includes(g) || payGroupOpts().some(o => (Array.isArray(o) ? o[0] : o) === g) ? g : STAFF.employees, oldCode: fc && fc !== code && !/^N\d{5}$/.test(fc) ? fc : '' };
-          out.msg = `موظف غير موجود — يُضاف بالكود ${code}`;
+          out.newStaff = { name: stale ? stale.name : nfName, ...(stale ? { reuseId: stale.id, reuseT: stale._t, staleCode: String(stale.code ?? '').trim() } : {}), code, group: Object.values(STAFF).includes(g) || payGroupOpts().some(o => (Array.isArray(o) ? o[0] : o) === g) ? g : STAFF.employees, oldCode: fc && fc !== code && !/^N\d{5}$/.test(fc) ? fc : '' };
+          out.msg = `${out.conflict ? out.conflict + ' — ' : ''}موظف غير موجود في أحدث شيت — ${stale ? 'كوده يتحول' : 'يُضاف'} بالكود ${code}`;
         }
-        for (const c of fields) if (colIdx[c.key] >= 0) out.data[c.key] = c.key === 'employee' && out.newStaff ? nfName : convert(c, c.key === 'employee' && byCode ? byCode.name : r[colIdx[c.key]]);
+        for (const c of fields) if (colIdx[c.key] >= 0) out.data[c.key] = c.key === 'employee' && out.newStaff ? out.newStaff.name : convert(c, c.key === 'employee' && byCode ? byCode.name : r[colIdx[c.key]]);
         if (out.newStaff && colIdx.group >= 0) out.data.group = out.newStaff.group;
         // المبلغ السالب في ملف القبض / الصرف / التحويل = نفس المبلغ موجباً (نوع السند يحدد الاتجاه)
         if (['receipts', 'payments', 'boxTransfers'].includes(t) && typeof out.data.amount === 'number' && out.data.amount < 0) out.data.amount = -out.data.amount;
@@ -4851,7 +4861,9 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         const data = { ...r.data }; Object.keys(preset).forEach(k => { if (data[k] === '') delete data[k]; });
         if (t === 'accounts') { data.parent = data.parent || null; data.balance = +data.balance || 0; }
         // التحقق على نفس النسخة التي ستُحفظ (التحقق قد يكمّل حقولاً مثل نوع الفترة أو اسم المستفيد)
-        if (r.newStaff && !staffOf(r.newStaff.name)) { const ns = r.newStaff, tt = Object.keys(STAFF).find(k => STAFF[k] === ns.group) || 'employees';
+        if (r.newStaff?.reuseId) { const ns = r.newStaff, rec = (db[ns.reuseT] || []).find(x => x.id === ns.reuseId);
+          if (rec && !/^N\d{5}$/.test(String(rec.code ?? ''))) { if (rec.code && !rec.oldCode) rec.oldCode = String(rec.code); rec.code = ns.code; rec.status = 'موقوف'; rec.notFound = true; made.staff = (made.staff || 0) + 1; cache = {}; } }
+        else if (r.newStaff && !staffOf(r.newStaff.name)) { const ns = r.newStaff, tt = Object.keys(STAFF).find(k => STAFF[k] === ns.group) || 'employees';
           db[tt].push({ id: genId(), code: ns.code, name: ns.name, ...(STAFF[tt] !== ns.group ? { payGroup: ns.group } : {}), costType: 'إدارية', status: 'موقوف', salary: 0, notFound: true, ...(ns.oldCode ? { oldCode: ns.oldCode } : {}) });
           made.staff = (made.staff || 0) + 1; cache = {}; }
         const merged = { ...(cur || def.defaults?.() || {}), ...data };
