@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 21:35 · 9caddcf';
+  const APP_VERSION = '03/12/2026 22:00 · 76cd449';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -4536,7 +4536,10 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       try {
         // ملف فيه «كود الموظف»: الموظف يُحدَّد بالكود (داخل فئة المرتبات) قبل الاسم — نفس توحيد السركي بالكود
         const byCode = colIdx.empCode >= 0 && colIdx.employee >= 0 ? (() => { const cd = AR_DIGITS(r[colIdx.empCode] ?? '').trim(), g = colIdx.group >= 0 ? String(r[colIdx.group] ?? '').trim() : '';
-          return cd ? allStaff().find(x => String(x.code ?? '').trim() === cd && (!g || x.group === g)) : null; })() : null;
+          const hit = cd ? allStaff().find(x => String(x.code ?? '').trim() === cd && (!g || x.group === g)) : null, fn = normAr(String(r[colIdx.employee] ?? '').replace(/\s+/g, ' ').trim());
+          // الكود لموظف باسم مختلف تماماً والاسم موجود عند موظف آخر: الاسم أدق (كود مكرر أو قديم)
+          const byNm = hit && fn && normAr(hit.name) !== fn ? allStaff().find(x => normAr(x.name) === fn) : null;
+          return byNm || hit; })() : null;
         // سلف طويلة لموظف غير موجود في البرنامج (لا بالكود ولا بالاسم): يُضاف تلقائياً بكود N00001… ومعناه «موظف غير موجود»
         const nfName = t === 'longLoans' && colIdx.employee >= 0 && !byCode ? String(r[colIdx.employee] ?? '').replace(/\s+/g, ' ').trim() : '';
         if (nfName && !allStaff().some(x => normAr(x.name) === normAr(nfName))) {
