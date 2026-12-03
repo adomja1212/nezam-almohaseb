@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 23:53 · fd1a7a3';
+  const APP_VERSION = '04/12/2026 00:01 · 41a4414';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -507,17 +507,20 @@
   const LOAN_KINDS = ['منصرف', 'رصيد افتتاحي', 'وارد'];
   const loanIn = l => l.kind === 'وارد';
   // سطور سركي الموظف: بالاسم أو بكود الموظف في نفس الفئة (لو الاسم في الشيت مكتوب بشكل مختلف)
+  // حركة سلفة طويلة تخص الموظف: بكود الموظف (الأساس) أو بالاسم
+  const empKeys = emp => memo('ek:' + emp, () => new Set(allStaff().filter(x => x.name === emp && x.code != null && String(x.code).trim()).map(x => (x.group || '') + '|' + String(x.code).trim())));
+  const loanOf = (l, emp) => l.employee === emp || !!(l.empCode && empKeys(emp).has((l.group || staffOf(l.employee)?.group || '') + '|' + String(l.empCode).trim()));
   const loanPayOf = emp => memo('lpo:' + emp, () => { const ks = new Set(allStaff().filter(x => x.name === emp && x.code != null && String(x.code).trim()).map(x => (x.group || '') + '|' + String(x.code).trim()));
     return loanPay().filter(p => p.employee === emp || ks.size && p.empCode != null && String(p.empCode).trim() && ks.has((p.group || staffOf(p.employee)?.group || '') + '|' + String(p.empCode).trim())); });
-  const loanAlloc = emp => memo('la:' + emp, () => { let pool = sum(loanPayOf(emp), p => +p.loanInst || 0) + sum(eff('longLoans').filter(l => l.employee === emp && loanIn(l)), l => +l.amount || 0); const m = {};
-    eff('longLoans').filter(l => l.employee === emp && !loanIn(l)).sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(l => { const x = Math.min(+l.amount || 0, pool); m[l.id] = x; pool -= x; }); return m; });
+  const loanAlloc = emp => memo('la:' + emp, () => { let pool = sum(loanPayOf(emp), p => +p.loanInst || 0) + sum(eff('longLoans').filter(l => loanOf(l, emp) && loanIn(l)), l => +l.amount || 0); const m = {};
+    eff('longLoans').filter(l => loanOf(l, emp) && !loanIn(l)).sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(l => { const x = Math.min(+l.amount || 0, pool); m[l.id] = x; pool -= x; }); return m; });
   const loanPaidOf = l => loanIn(l) ? 0 : loanAlloc(l.employee)[l.id] || 0;
   const loanRemain = l => loanIn(l) ? 0 : (+l.amount || 0) - loanPaidOf(l);
   // رصيد السلف الطويلة للموظف في نهاية شهر سركي معيّن: (رصيد افتتاحي + منصرف حتى آخر الشهر) − (وارد حتى آخر الشهر) − (أقساط السركي حتى هذا الشهر)
-  const loanBalAt = (emp, month) => { const end = month ? month + '-31' : '9999-12-31', L = eff('longLoans').filter(l => l.employee === emp && (!l.date || l.date <= end));
+  const loanBalAt = (emp, month) => { const end = month ? month + '-31' : '9999-12-31', L = eff('longLoans').filter(l => loanOf(l, emp) && (!l.date || l.date <= end));
     return Math.round((sum(L.filter(l => !loanIn(l)), l => +l.amount || 0) - sum(L.filter(loanIn), l => +l.amount || 0) - sum(loanPayOf(emp).filter(p => !month || p.month <= month), p => +p.loanInst || 0)) * 100) / 100; };
   const loanInstOf = l => +l.inst || Math.round((+l.amount || 0) / Math.max(1, +l.count || 1) * 100) / 100;
-  const loanDue = (emp, month) => sum(eff('longLoans').filter(l => l.employee === emp && !loanIn(l) && (!l.startMonth || !month || l.startMonth <= month) && loanRemain(l) > 0.005), l => Math.min(loanInstOf(l), loanRemain(l)));
+  const loanDue = (emp, month) => sum(eff('longLoans').filter(l => loanOf(l, emp) && !loanIn(l) && (!l.startMonth || !month || l.startMonth <= month) && loanRemain(l) > 0.005), l => Math.min(loanInstOf(l), loanRemain(l)));
   const workerCost = name => db.workers.find(w => w.name === name)?.costType || 'تشغيلية';
   const laborAcc = ct => expAcc('أجور العمالة', ct, SYS.labor);
   // حساب المبيعات المقابل لفئة العميل: عملاء السوق المحلي ← مبيعات السوق المحلي، وعملاء آخرون ← إيرادات أخرى
@@ -1554,7 +1557,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         const cols = [['رصيد افتتاحي', d.obAmt], ['منصرف', d.outAmt], ['وارد', d.inAmt]].filter(([, v]) => Math.abs(parseFloat(v) || 0) > 0);
         if (cols.length > 1) return 'في نفس السطر أكثر من مبلغ (رصيد افتتاحي / منصرف / وارد) — اجعل كل حركة في سطر';
         if (cols.length) { d.kind = cols[0][0]; d.amount = Math.abs(parseFloat(cols[0][1])); }
-        delete d.obAmt; delete d.outAmt; delete d.inAmt; delete d.empCode;
+        delete d.obAmt; delete d.outAmt; delete d.inAmt; d.empCode = String(staffOf(d.employee)?.code ?? '').trim();
         const k = String(d.kind || '').trim(); d.kind = /افتتاح|أول المدة|اول المدة/.test(k) ? 'رصيد افتتاحي' : /وارد|سداد|تحصيل/.test(k) ? 'وارد' : 'منصرف';
         d.amount = Math.abs(+d.amount || 0);
         if (!(d.amount > 0)) return 'المبلغ يجب أن يكون أكبر من صفر';
@@ -3150,6 +3153,9 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       if (dups.length) { const ids2 = new Set(dups.map(d => d.id)); db[t] = db[t].filter(x => !ids2.has(x.id)); }
       g.rows.forEach(r => { if (r.sheetCode == null) r.sheetCode = g.code; r.employee = name; r.empCode = code; });
       olds.forEach(o => { if (!ren.some(([a]) => a === o)) ren.push([o, name]); });
+      // السلف الطويلة تتبع الموظف بالكود: الاسم والكود الموحدين
+      (db.longLoans || []).forEach(l => { const lc = String(l.empCode ?? '').trim(); if ((l.group || group) !== group) return;
+        if ((olds.includes(l.employee) || l.employee === name || nameSim(l.employee, name)) && (!lc || lc === g.code || lc === code)) { l.employee = name; l.empCode = code; } });
     }
     // باقي الجداول: الاسم القديم ← الاسم الموحد (إلا لو الاسم القديم ما زال اسم موظف آخر)
     const live = new Set(db[t].map(x => x.name));
@@ -3175,7 +3181,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // مقارنة خصم السلف الطويلة في كل سطر سركي بقيمته في الشيت المحفوظ معه: [سطور مختلفة، شهور بدون عمود سلف طويلة]
   // كشف حساب السلف الطويلة لموظف واحد (بنفس شكل دفتر الحسابات): رصيد افتتاحي وصرف ورد وخصم كل شهر من السركي
   function loanEmpStmt(emp) {
-    const L = eff('longLoans').filter(l => l.employee === emp), pay = loanPayOf(emp).filter(p => +p.loanInst);
+    const L = eff('longLoans').filter(l => loanOf(l, emp)), pay = loanPayOf(emp).filter(p => +p.loanInst);
     const first = [...L.map(l => l.date), ...pay.map(p => p.month + '-01')].filter(Boolean).sort()[0] || '';
     const rows = [...L.map(l => l.kind === 'رصيد افتتاحي' ? { date: first, ref: l.no, desc: 'رصيد افتتاحي', a: +l.amount || 0 }
         : loanIn(l) ? { date: l.date, ref: l.no, desc: l.notes || `سداد نقدي${l.box ? ' في ' + l.box : ''}`, b: +l.amount || 0 }
@@ -3620,7 +3626,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           ...(r.paid === 'مصروف' ? [{ date: d, ref, desc: `صرف راتب ${r.month} من ${r.box || ''}`, b: net, go: 'payroll' }] : [])]; });
       body = statementHTML(0, rows, { inc: 'مستحق له', dec: 'مصروف له', summary: [['الفئة', esc(grp(sel) || '—')], ['عدد الشهور', l.length], ['إجمالي المستحق', money(sum(l, payNet))], ['الرصيد غير المصروف', money(sum(l.filter(r => r.paid !== 'مصروف'), payNet))]] });
     } else {
-      const l = loans.filter(r => r.employee === sel), d = loanPayOf(sel).filter(r => (!LM || r.month <= LM) && +r.loanInst);
+      const l = loans.filter(r => loanOf(r, sel)), d = loanPayOf(sel).filter(r => (!LM || r.month <= LM) && +r.loanInst);
       const ob = sum(l.filter(r => r.kind === 'رصيد افتتاحي'), r => +r.amount || 0);
       const rows = [...l.filter(r => r.kind !== 'رصيد افتتاحي').map(r => loanIn(r) ? { date: r.date, ref: r.no, desc: r.notes || `وارد — سداد نقدي${r.box ? ' في ' + r.box : ''}`, b: +r.amount || 0, go: 'longLoans' }
           : { date: r.date, ref: r.no, desc: `منصرف — سلفة ${r.count || 1} قسط × ${money(loanInstOf(r))} تبدأ ${r.startMonth || ''}`, a: +r.amount || 0, go: 'longLoans' }),
