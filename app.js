@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '28/11/2026 21:00 · 3fbcde6';
+  const APP_VERSION = '03/12/2026 14:52 · 51f2c21';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -34,9 +34,9 @@
     'workers', 'dailyLabor', 'advances', 'cashboxes', 'receipts', 'payments', 'boxTransfers', 'journal', 'salesInvoices', 'salesQuotes', 'salesReturns',
     'purchaseOrders', 'purchaseInvoices', 'purchaseReturns', 'stockIn', 'stockOut', 'transfers', 'machines', 'machineOps', 'maintenanceOrders', 'maintenancePlan',
     'units', 'costCenters', 'crops', 'girlsFixed', 'girlsTemp', 'bangladesh', 'branches', 'salesItems', 'supplierAccruals', 'openingBalances',
-    'expenseOrders', 'supplierPayReqs', 'purchaseQuotes', 'fixedAssets', 'stockRequests'];
+    'expenseOrders', 'supplierPayReqs', 'purchaseQuotes', 'fixedAssets', 'stockRequests', 'longLoans'];
   const TX_TABLES = ['journal', 'openingBalances', 'receipts', 'payments', 'boxTransfers', 'supplierAccruals', 'salesInvoices', 'salesQuotes', 'salesReturns', 'purchaseOrders', 'purchaseInvoices', 'purchaseReturns',
-    'stockIn', 'stockOut', 'transfers', 'attendance', 'payroll', 'leaves', 'dailyLabor', 'advances', 'machineOps', 'maintenanceOrders'];
+    'stockIn', 'stockOut', 'transfers', 'attendance', 'payroll', 'leaves', 'dailyLabor', 'advances', 'machineOps', 'maintenanceOrders', 'longLoans'];
   const APP_NAME = 'Sawah ERP';
   // اسم البرنامج المعروض: اسم الشركة من الإعدادات إن وُجد، وإلا الاسم الافتراضي (والاسم القديم يُعامل كافتراضي)
   const appName = () => { const c = (db.settings.company || '').trim(); return c && !['نظام المحاسب', 'Sawah System'].includes(c) ? c : APP_NAME; };
@@ -465,6 +465,23 @@
     const liab = childrenOf(SYS.accruedSal).find(a => a.name.replace(SUFFIX, '') === group);
     return { liab: liab?.code || SYS.accrued, exp: expAcc(group, ct, SYS.salaries) };
   };
+  // ----- سركي المرتبات والسلف الطويلة -----
+  const LOAN_ACC_NAME = 'قروض العاملين طويلة الأجل';
+  const loanAcc = () => childrenOf(SYS.otherDebit).find(a => a.name === LOAN_ACC_NAME)?.code || '';
+  const ensureLoanAcc = () => { let c = loanAcc(); if (c || !acc(SYS.otherDebit)) return c || SYS.empAdvances;
+    c = suggestCode(SYS.otherDebit); db.accounts.push({ id: genId(), code: c, name: LOAN_ACC_NAME, parent: SYS.otherDebit, nature: '', balance: 0 }); cache = {}; return c; };
+  // سلفة شهرية لكل فئة: مرتبات العاملين ← سلف العاملين الشهرية
+  const payAdvAcc = group => childrenOf(SYS.otherDebit).find(a => a.name === String(group || '').replace(/^مرتبات/, 'سلف') + ' الشهرية')?.code || SYS.empAdvances;
+  const payGross = r => (+r.basic || 0) + (+r.allowances || 0) + (+r.overtime || 0) - (+r.penalties || 0);
+  const payDed = r => (+r.deductions || 0) + (+r.advance || 0) + (+r.loanInst || 0);
+  const payNet = r => payGross(r) - payDed(r);
+  // الأقساط المخصومة في السركي تُوزّع على سلف الموظف بالأقدم أولاً
+  const loanAlloc = emp => memo('la:' + emp, () => { let pool = sum(eff('payroll').filter(p => p.employee === emp), p => +p.loanInst || 0); const m = {};
+    eff('longLoans').filter(l => l.employee === emp).sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(l => { const x = Math.min(+l.amount || 0, pool); m[l.id] = x; pool -= x; }); return m; });
+  const loanPaidOf = l => loanAlloc(l.employee)[l.id] || 0;
+  const loanRemain = l => (+l.amount || 0) - loanPaidOf(l);
+  const loanInstOf = l => +l.inst || Math.round((+l.amount || 0) / Math.max(1, +l.count || 1) * 100) / 100;
+  const loanDue = (emp, month) => sum(eff('longLoans').filter(l => l.employee === emp && (!l.startMonth || !month || l.startMonth <= month) && loanRemain(l) > 0.005), l => Math.min(loanInstOf(l), loanRemain(l)));
   const workerCost = name => db.workers.find(w => w.name === name)?.costType || 'تشغيلية';
   const laborAcc = ct => expAcc('أجور العمالة', ct, SYS.labor);
   // حساب المبيعات المقابل لفئة العميل: عملاء السوق المحلي ← مبيعات السوق المحلي، وعملاء آخرون ← إيرادات أخرى
@@ -651,10 +668,14 @@
       // الاستحقاق: من حـ/ المصروف إلى حـ/ المرتبات المستحقة (والتأمينات)، ثم الصرف: من حـ/ المستحقة إلى حـ/ الخزينة
       eff('boxTransfers').forEach(r => add('boxTransfers', 'تحويل خزائن وبنوك', r, r.no, r.date, r.desc || `تحويل من ${r.from} إلى ${r.to}`,
         [L(boxAcc(r.to), r.amount), L(boxAcc(r.from), 0, r.amount)]));
-      eff('payroll').forEach(r => { const gross = +r.basic + +r.allowances, ded = +r.deductions, net = gross - ded, g = payAccs(r.group, r.costType || staffOf(r.employee)?.costType);
-        const no = `PAY-${r.month}-${r.id}`, date = `${r.month}-28`;
+      // السلفة الطويلة: من حـ/ قروض العاملين طويلة الأجل إلى حـ/ الخزينة
+      eff('longLoans').forEach(r => add('longLoans', 'سلفة طويلة', r, r.no, r.date, `سلفة طويلة — ${r.employee} (${r.count || 1} قسط × ${money(loanInstOf(r))})`,
+        [L(loanAcc() || SYS.empAdvances, r.amount), L(boxAcc(r.box), 0, r.amount)]));
+      // سركي المرتبات: من حـ/ المصروف (الإجمالي) إلى حـ/ التأمينات والسلف الشهرية وقسط السلفة الطويلة والمرتبات المستحقة (الصافي)
+      eff('payroll').forEach(r => { const gross = payGross(r), ded = +r.deductions || 0, net = payNet(r), g = payAccs(r.group, r.costType || staffOf(r.employee)?.costType);
+        const no = r.no || `PAY-${r.month}-${r.id}`, date = `${r.month}-28`;
         add('payroll', 'استحقاق رواتب', r, no, date, `استحقاق راتب ${r.employee} عن ${r.month}`,
-          [L(g.exp, gross), L(SYS.socialIns, 0, ded), L(g.liab, 0, net)]);
+          [L(g.exp, gross), L(SYS.socialIns, 0, ded), L(payAdvAcc(r.group), 0, +r.advance || 0), L(loanAcc() || SYS.empAdvances, 0, +r.loanInst || 0), L(g.liab, 0, net)]);
         if (r.paid !== 'مستحق') add('payroll', 'صرف رواتب', r, `${no}-ص`, date, `صرف راتب ${r.employee} عن ${r.month}`,
           [L(g.liab, net), L(boxAcc(r.box), 0, net)]); });
       eff('dailyLabor').forEach(r => add('dailyLabor', 'يوميات عمال', r, `LAB-${r.id}`, r.date, `يومية ${r.worker} (${r.days} يوم)`,
@@ -1425,22 +1446,48 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       C('no', 'رقم الحركة', CODE),
       C('date', 'التاريخ', D), C('employee', 'الموظف / العامل', { input: 'select', options: staffNames, full: true }),
       C('timeIn', 'الحضور', { input: 'time', optional: true }), C('timeOut', 'الانصراف', { input: 'time', optional: true }), C('status', 'الحالة', status('حاضر', 'متأخر', 'غائب', 'إجازة'))] },
-    payroll: { title: 'الرواتب', sub: 'الاستحقاق: من حـ/ المرتبات إلى حـ/ المرتبات المستحقة · الصرف: من حـ/ المستحقة إلى حـ/ الخزينة', single: 'راتب', filter: 'paid', cols: [
+    payroll: { title: 'سركي المرتبات', sub: 'سطر لكل موظف في الشهر: الإجمالي (أساسي + بدلات + إضافي − جزاءات) والاستقطاعات (تأمينات + سلفة شهرية + قسط السلفة الطويلة) والصافي · يُرحّل: من حـ/ المرتبات إلى حـ/ المستحقة والتأمينات والسلف', single: 'سطر سركي', filter: 'paid', cols: [
       C('no', 'رقم الحركة', CODE),
       C('month', 'الشهر', { input: 'month' }),
       C('group', 'الحساب الرئيسي (فئة المرتبات)', { render: plain, input: 'select', options: () => payGroupOpts().filter(([g]) => payGroups().includes(g)) }),
       C('employee', 'الموظف / العامل', { input: 'select', dep: ['group'], options: v => allStaff().filter(x => !v?.group || x.group === v.group).map(x => [x.name, `${x.name} — ${pageInfo(x._t).title}`]) }),
       C('costType', 'نوع التكلفة', { render: plain, input: 'select', options: () => COST_TYPES }),
       C('expAcc', 'حساب المصروف', { compute: r => accLabel(acc(payAccs(r.group, r.costType).exp) || { code: '', name: '' }), render: v => `<span class="hint">${esc(v)}</span>` }),
-      C('basic', 'الأساسي', { ...M, total: true }), C('allowances', 'البدلات والحوافز', { ...M, total: true }), C('deductions', 'الاستقطاعات', { ...M, total: true }),
-      C('net', 'صافي الراتب', computed(r => r.basic + r.allowances - r.deductions, { total: true, render: v => `<b>${money(v)}</b>` })),
+      C('basic', 'الأساسي', { ...M, total: true }), C('allowances', 'البدلات والحوافز', { ...M, total: true }), C('overtime', 'الإضافي', { ...M, total: true, optional: true }),
+      C('penalties', 'الجزاءات والغياب', { ...M, total: true, optional: true }),
+      C('gross', 'الإجمالي', computed(r => payGross(r), { total: true })),
+      C('deductions', 'التأمينات والاستقطاعات', { ...M, total: true, aka: ['الاستقطاعات', 'التأمينات'] }), C('advance', 'خصم سلفة شهرية', { ...M, total: true, optional: true, aka: ['السلفة الشهرية', 'سلفة شهرية'] }),
+      C('loanInst', 'قسط السلفة الطويلة', { ...M, total: true, optional: true, aka: ['قسط السلفة', 'السلفة الطويلة'] }),
+      C('net', 'صافي الراتب', computed(r => payNet(r), { total: true, render: v => `<b>${money(v)}</b>` })),
       C('paid', 'الحالة', status('مستحق', 'مصروف')), boxField('يُصرف من')],
-      defaults: () => ({ allowances: 0, deductions: 0, paid: 'مستحق', costType: 'إدارية', box: db.cashboxes.find(b => b.type === 'بنك')?.name }),
-      onSelect: { employee: (f, v) => { const e = staffOf(v); if (e) { f.basic.value = e.salary; if (e.group) f.group.value = e.group; if (e.costType && f.costType) f.costType.value = e.costType; } } },
+      defaults: () => ({ allowances: 0, overtime: 0, penalties: 0, deductions: 0, advance: 0, loanInst: 0, paid: 'مستحق', costType: 'إدارية', box: db.cashboxes.find(b => b.type === 'بنك')?.name }),
+      // اختيار الموظف أو الشهر: الأساسي من قاعدة البيانات، وقسط السلفة الطويلة المستحق تلقائياً
+      onSelect: { employee: (f, v) => { const e = staffOf(v); if (e) { f.basic.value = e.salary; if (e.group) f.group.value = e.group; if (e.costType && f.costType) f.costType.value = e.costType; }
+          const li = f.namedItem('loanInst'); if (li) li.value = loanDue(v, f.namedItem('month')?.value) || 0; },
+        month: (f, v) => { const li = f.namedItem('loanInst'), em = f.namedItem('employee')?.value; if (li && em) li.value = loanDue(em, v) || 0; } },
       actions: [{ icon: 'pay', title: 'صرف الراتب', write: true, show: r => r.paid === 'مستحق', fn: r => {
         const x = db.payroll.find(p => p.id === r.id); if (!x || !can('payroll', 'e')) return denied();
         x.paid = 'مصروف'; submitForApproval('payroll', x, true); save(); renderPage(); renderNav(); toast(`تم صرف راتب ${x.employee} من ${x.box}`); } }],
-      validate: (d, rec) => db.payroll.some(p => p !== rec && p.month === d.month && p.employee === d.employee) ? `راتب ${d.employee} عن ${d.month} مسجل من قبل` : '' },
+      validate: (d, rec) => db.payroll.some(p => p !== rec && p.month === d.month && p.employee === d.employee) ? `راتب ${d.employee} عن ${d.month} مسجل من قبل`
+        : payNet(d) < 0 ? 'الاستقطاعات أكبر من إجمالي الراتب' : '' },
+    longLoans: { title: 'السلف الطويلة', sub: 'تُصرف مرة واحدة وتُخصم أقساطاً شهرية من سركي المرتبات تلقائياً · يُرحّل: من حـ/ قروض العاملين طويلة الأجل إلى حـ/ الخزينة', single: 'سلفة طويلة', key: 'no', cols: [
+      C('no', 'رقم السلفة', CODE),
+      C('date', 'تاريخ الصرف', D),
+      C('group', 'فئة المرتبات', { render: plain, input: 'select', options: () => payGroupOpts() }),
+      C('employee', 'الموظف / العامل', { input: 'select', dep: ['group'], options: v => allStaff().filter(x => !v?.group || x.group === v.group).map(x => [x.name, `${x.name} — ${pageInfo(x._t).title}`]) }),
+      C('amount', 'مبلغ السلفة', { ...M, total: true }),
+      C('count', 'عدد الأقساط', { ...N }),
+      C('inst', 'القسط الشهري', { ...M, optional: true, aka: ['القسط'] }),
+      C('startMonth', 'بداية الخصم', { input: 'month' }),
+      boxField('صُرفت من'),
+      C('paidInst', 'المخصوم', computed(r => loanPaidOf(r), { total: true })),
+      C('remain', 'المتبقي', computed(r => loanRemain(r), { total: true, render: v => `<b>${money(v)}</b>` })),
+      C('state', 'الحالة', { compute: r => r.appr && r.appr.status !== 'approved' ? 'بانتظار الاعتماد' : loanRemain(r) <= 0.005 ? 'مسددة' : 'سارية', render: pill }),
+      C('notes', 'ملاحظات', { optional: true, full: true })],
+      defaults: () => { const d = new Date(); return { count: 12, startMonth: isoOf(new Date(d.getFullYear(), d.getMonth() + 1, 1)).slice(0, 7), box: db.cashboxes[0]?.name }; },
+      onSelect: { employee: (f, v) => { const e = staffOf(v); if (e?.group && f.namedItem('group')) f.namedItem('group').value = e.group; } },
+      validate: d => { if (!(+d.amount > 0)) return 'مبلغ السلفة يجب أن يكون أكبر من صفر'; if (!(+d.count >= 1)) return 'عدد الأقساط 1 على الأقل';
+        if (!d.group) d.group = staffOf(d.employee)?.group || ''; if (!+d.inst) d.inst = Math.round(+d.amount / +d.count * 100) / 100; ensureLoanAcc(); return ''; } },
     leaves: { title: 'الإجازات', sub: 'الإجازة المعتمدة تظهر في حالة الموظف تلقائياً', single: 'إجازة', filter: 'status', cols: [
       C('no', 'رقم الحركة', CODE),
       C('employee', 'الموظف / العامل', { input: 'select', options: staffNames, full: true }), C('type', 'نوع الإجازة', { render: plain, input: 'select', options: opt('اعتيادية', 'عارضة', 'مرضية', 'بدون أجر') }),
@@ -1584,6 +1631,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     accounts: { title: 'شجرة الحسابات', sub: 'الأرصدة = الرصيد الافتتاحي + الحركات المرحّلة', render: renderTree },
     journal: { title: 'القيود اليومية', sub: 'القيود اليدوية والقيود المتولدة تلقائياً من المستندات', render: renderJournal },
     ledger: { title: 'كشف حساب', sub: 'حركة الحساب التفصيلية والرصيد المتحرك', render: renderLedger },
+    payLedger: { title: 'دفتر سركي المرتبات', sub: 'كشف حساب كل موظف: المستحق من السركي والمصروف له والرصيد — بنفس نظام كشف الحساب', render: () => renderStaffLedger('pay') },
+    loanLedger: { title: 'دفتر السلف الطويلة', sub: 'كشف حساب سلف كل موظف: السلف المصروفة والأقساط المخصومة من السركي والمتبقي', render: () => renderStaffLedger('loan') },
     reports: { title: 'القوائم المالية مجمّعة', sub: 'قائمة الدخل، المركز المالي، ميزان المراجعة في صفحة واحدة', render: () => renderReports() },
     stockBalances: { title: 'أرصدة المخازن', sub: 'رصيد كل صنف في كل مخزن', render: renderStockBalances },
     import: { title: 'استيراد البيانات', sub: 'من Excel أو CSV إلى أي جدول', render: renderImport },
@@ -1649,7 +1698,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       'expenseOrders', 'supplierPayReqs',
       { title: 'التقارير المحاسبية', icon: 'trend', items: ['rep/accRep', 'rep/boxRep', 'rep/suppRep', 'rep/custRep', 'rep/expRep', 'rep/revRep', 'rep/treasuryDaily', 'rep/cashflow', 'bankMoves', 'stockBalances', 'rep/stkValue', 'rep/payrollRep', 'rep/apaging', 'rep/araging', 'rep/expgroups', 'rep/payParties', 'rep/monthly'] }] },
     { title: 'إدارة التكاليف', icon: 'trend', items: ['rep/costRep', 'costCenters', 'crops', 'stockOut'] },
-    { title: 'إدارة شئون العاملين', icon: 'users', items: ['attendance', 'payroll', 'leaves', 'rep/payrollRep', 'rep/attRep', 'rep/deptRep'] },
+    { title: 'إدارة شئون العاملين', icon: 'users', items: ['attendance', 'payroll', 'longLoans', 'payLedger', 'loanLedger', 'leaves', 'rep/payrollRep', 'rep/attRep', 'rep/deptRep'] },
     { title: 'إدارة شئون العمالة', icon: 'hardhat', items: ['dailyLabor', 'advances', 'rep/laborRep'] },
     { title: 'إدارة المشتريات', icon: 'cart', items: ['purchaseQuotes', 'purchaseOrders', 'purchaseInvoices', 'purchaseReturns', 'rep/purRep'] },
     { title: 'إدارة المبيعات', icon: 'sales', items: ['salesQuotes',
@@ -1673,7 +1722,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     dashboard: '📊', reportCenter: '🗂️', approvals: '✅', users: '👥', database: '🗄️', settings: '⚙️', accounts: '🌳', journal: '📒', ledger: '📄', reports: '📈',
     cashboxes: '🗃️', bankMoves: '🧾', receipts: '📥', payments: '📤', boxTransfers: '🔄', import: '📥', salesInvoices: '🧾', salesQuotes: '💬', salesReturns: '↩️', si_local: '🏪', si_seedlings: '🌱', si_scrap: '♻️', si_livestock: '🐄', sr_local: '↩️', sr_seedlings: '↩️', sr_scrap: '↩️', sr_livestock: '↩️',
     purchaseOrders: '📝', purchaseInvoices: '🧾', purchaseReturns: '↪️', stockBalances: '📦', stockIn: '➕', stockOut: '➖', transfers: '🔁',
-    attendance: '🕘', payroll: '💰', leaves: '🌴', dailyLabor: '👷', advances: '💵', machineOps: '⛽', maintenanceOrders: '🔧', maintenancePlan: '🗓️',
+    attendance: '🕘', payroll: '💰', longLoans: '💳', payLedger: '📗', loanLedger: '📘', leaves: '🌴', dailyLabor: '👷', advances: '💵', machineOps: '⛽', maintenanceOrders: '🔧', maintenancePlan: '🗓️',
     expenseOrders: '🧾', supplierPayReqs: '📨', stockRequests: '📋', purchaseQuotes: '💬', fixedAssets: '🏗️', customers: '🤝', suppliers: '🚚', items: '🏷️', warehouses: '🏬', employees: '👔', units: '⚖️', salesItems: '🧺', supplierAccruals: '🗓️', openingBalances: '🧮', branches: '📍', costCenters: '🎯', crops: '🌱', girlsFixed: '👩‍🌾', girlsTemp: '👩', bangladesh: '🧑‍🔧', workers: '🦺', departments: '🏢', machines: '🚜',
   };
   // مسار كل صفحة داخل القائمة (لفتح المجموعات التي تحتويها)
@@ -2123,7 +2172,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         ${tile('salesInvoices', 'sales', 'المبيعات', [`مستحق من العملاء <b>${money(receivable)}</b>`, `<b>${overdue.length}</b> فاتورة متأخرة`])}
         ${tile('purchaseInvoices', 'cart', 'المشتريات', [`مستحق للموردين <b>${money(payable)}</b>`, `<b>${db.purchaseOrders.filter(p => p.status !== 'مستلم').length}</b> أمر شراء مفتوح`])}
         ${tile('stockBalances', 'box', 'المخازن', [`قيمة المخزون <b>${money(sum(db.items, i => itemQty(i.name) * i.cost))}</b>`, `<b>${low.length}</b> صنف تحت حد الطلب`])}
-        ${tile('employees', 'users', 'شئون العاملين', [`<b>${db.employees.length}</b> موظف`, `رواتب مرحّلة: <b>${money(sum(db.payroll, p => p.basic + p.allowances - p.deductions))}</b>`])}
+        ${tile('employees', 'users', 'شئون العاملين', [`<b>${db.employees.length}</b> موظف`, `رواتب مرحّلة: <b>${money(sum(db.payroll, payNet))}</b>`])}
         ${tile('workers', 'hardhat', 'شئون العمالة', [`<b>${db.workers.filter(w => w.status === 'نشط').length}</b> عامل نشط`, `أجور: <b>${money(sum(db.dailyLabor, d => d.days * d.wage))}</b>`])}
         ${tile('machines', 'truck', 'الميكنة', [`<b>${db.machines.length}</b> معدة · <b>${db.machines.filter(m => machineState(m) === 'تعمل').length}</b> تعمل`, `<b>${num(sum(db.machineOps, o => o.hours))}</b> ساعة تشغيل`])}
         ${tile('maintenanceOrders', 'wrench', 'الصيانة', [`<b>${openMOs.length}</b> أمر صيانة مفتوح`, `<b>${latePlan.length}</b> صيانة دورية متأخرة`])}
@@ -2356,7 +2405,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     fixedAssets: 'FA-', machines: 'MCH-', journal: 'JV-', receipts: 'RV-', payments: 'PV-', boxTransfers: 'BT-', openingBalances: 'OB-',
     supplierAccruals: 'SA-', salesInvoices: 'SL-', salesQuotes: 'SQ-', salesReturns: 'SR-', purchaseQuotes: 'PQ-', purchaseOrders: 'PO-',
     purchaseInvoices: 'PI-', purchaseReturns: 'PR-', stockIn: 'GRN-', stockOut: 'GIN-', transfers: 'TR-', maintenanceOrders: 'MO-',
-    expenseOrders: 'EXP-', supplierPayReqs: 'SPR-', payroll: 'PAY-', dailyLabor: 'DL-', advances: 'ADV-', machineOps: 'OP-', leaves: 'LV-',
+    expenseOrders: 'EXP-', supplierPayReqs: 'SPR-', payroll: 'PAY-', longLoans: 'LL-', dailyLabor: 'DL-', advances: 'ADV-', machineOps: 'OP-', leaves: 'LV-',
     attendance: 'ATT-', maintenancePlan: 'MP-', stockRequests: 'MR-' };
   const autoNo = (T, key) => nextNo(db[T] || [], key) || ((AUTO_PREFIX[T] || modules[T]?.prefix || (key === 'code' ? 'C-' : 'N-')) + '0001');
   const nextNo = (list, key) => {
@@ -2848,6 +2897,47 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     $$('[data-go]', content).forEach(b => b.onclick = () => goTo(b.dataset.go, ['payroll', 'dailyLabor', 'advances'].includes(b.dataset.go) ? '' : b.dataset.q));
   }
 
+  // ---------- دفتر سركي المرتبات / دفتر السلف الطويلة: كشف حساب لكل موظف ----------
+  function renderStaffLedger(kind) {
+    const P = kind === 'pay', SL = state.staffLedger ||= {};
+    const pay = eff('payroll'), loans = eff('longLoans');
+    const names = [...new Set((P ? pay : [...loans, ...pay.filter(r => +r.loanInst)]).map(r => r.employee).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar'));
+    const sel = names.includes(SL[kind]) ? SL[kind] : '';
+    const pick = `<div class="ledger-pick"><select class="input" id="slPick"><option value="">— كل الموظفين (ملخص) —</option>${names.map(n => `<option ${n === sel ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <button class="btn ghost" data-print-page>${icons.print}طباعة</button></div>`;
+    const grp = n => staffOf(n)?.group || pay.find(r => r.employee === n)?.group || loans.find(r => r.employee === n)?.group || '';
+    let body;
+    if (!sel) {
+      const rows = names.map(n => { if (P) { const l = pay.filter(r => r.employee === n), due = sum(l, payNet), paid = sum(l.filter(r => r.paid === 'مصروف'), payNet);
+          return [n, grp(n), l.length, sum(l, payGross), sum(l, payDed), due, paid, due - paid]; }
+        const l = loans.filter(r => r.employee === n), tot = sum(l, r => +r.amount || 0), ded = sum(pay.filter(r => r.employee === n), r => +r.loanInst || 0);
+        return [n, grp(n), l.length, tot, ded, tot - ded]; });
+      const head = P ? ['الموظف', 'الفئة', 'عدد الشهور', 'الإجمالي', 'الاستقطاعات', 'الصافي المستحق', 'المصروف', 'الرصيد (غير مصروف)'] : ['الموظف', 'الفئة', 'عدد السلف', 'إجمالي السلف', 'الأقساط المخصومة', 'المتبقي'];
+      const tot = head.map((h, i) => i < 2 ? '' : sum(rows, r => +r[i] || 0));
+      body = `<div class="table-wrap"><table><thead><tr>${head.map((h, i) => `<th class="${i > 1 ? 'num' : ''}">${h}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td class="${i > 1 ? 'num' : ''}">${i === 0 ? `<button type="button" class="link-btn" data-sl="${esc(v)}">${esc(v)}</button>` : i === 2 ? num(v) : i > 2 ? money(v) : esc(v)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}" class="empty">لا توجد سجلات</td></tr>`}</tbody>
+        ${rows.length ? `<tfoot><tr>${tot.map((v, i) => `<td class="${i > 1 ? 'num' : ''}">${i === 0 ? 'الإجمالي' : i === 1 ? '' : i === 2 ? num(v) : money(v)}</td>`).join('')}</tr></tfoot>` : ''}</table></div>`;
+    } else if (P) {
+      const l = pay.filter(r => r.employee === sel);
+      const rows = l.flatMap(r => { const d = `${r.month}-28`, ref = r.no || `PAY-${r.month}`, net = payNet(r);
+        return [{ date: d, ref, desc: `سركي ${r.month}: إجمالي ${money(payGross(r))} − استقطاعات ${money(payDed(r))}${+r.loanInst ? ` (منها قسط سلفة ${money(+r.loanInst)})` : ''}`, a: net, go: 'payroll' },
+          ...(r.paid === 'مصروف' ? [{ date: d, ref, desc: `صرف راتب ${r.month} من ${r.box || ''}`, b: net, go: 'payroll' }] : [])]; });
+      body = statementHTML(0, rows, { inc: 'مستحق له', dec: 'مصروف له', summary: [['الفئة', esc(grp(sel) || '—')], ['عدد الشهور', l.length], ['إجمالي المستحق', money(sum(l, payNet))], ['الرصيد غير المصروف', money(sum(l.filter(r => r.paid !== 'مصروف'), payNet))]] });
+    } else {
+      const l = loans.filter(r => r.employee === sel), d = pay.filter(r => r.employee === sel && +r.loanInst);
+      const rows = [...l.map(r => ({ date: r.date, ref: r.no, desc: `سلفة طويلة — ${r.count || 1} قسط × ${money(loanInstOf(r))} تبدأ ${r.startMonth || ''}`, a: +r.amount || 0, go: 'longLoans' })),
+        ...d.map(r => ({ date: `${r.month}-28`, ref: r.no || `PAY-${r.month}`, desc: `قسط مخصوم من سركي ${r.month}`, b: +r.loanInst, go: 'payroll' }))];
+      const tot = sum(l, r => +r.amount || 0), ded = sum(d, r => +r.loanInst);
+      body = statementHTML(0, rows, { inc: 'سلفة مصروفة', dec: 'قسط مخصوم', summary: [['الفئة', esc(grp(sel) || '—')], ['إجمالي السلف', money(tot)], ['الأقساط المخصومة', money(ded)], ['المتبقي', money(tot - ded)], ['القسط القادم', money(loanDue(sel, ''))]] });
+    }
+    content.innerHTML = `<div class="card"><div class="card-head"><div><h3>${P ? 'دفتر سركي المرتبات' : 'دفتر السلف الطويلة'}${sel ? `: ${esc(sel)}` : ''}</h3>
+      <div class="sub">${sel ? 'كشف حساب الموظف برصيد متحرك' : 'ملخص كل الموظفين — اختر موظفاً لعرض كشف حسابه'}</div></div><div class="spacer"></div>${pick}</div>
+      <div class="card-body">${body}</div></div>`;
+    $('#slPick').onchange = e => { SL[kind] = e.target.value; renderPage(); };
+    $$('[data-sl]', content).forEach(b => b.onclick = () => { SL[kind] = b.dataset.sl; renderPage(); });
+    $$('[data-go]', content).forEach(b => b.onclick = () => goTo(b.dataset.go, b.dataset.q));
+  }
+
   // ---------- أرصدة المخازن ----------
   function renderStockBalances() {
     const rows = [];
@@ -3202,7 +3292,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     accountant: { title: 'محاسب', build: () => ({ perms: { ...grant(permPages(), 'v'), ...grant(['accounts', 'journal', 'cashboxes', 'receipts', 'payments', 'expenseOrders', 'supplierPayReqs', 'fixedAssets', 'supplierAccruals', 'salesInvoices', 'salesReturns', 'purchaseInvoices', 'purchaseReturns', 'payroll', 'customers', 'suppliers'], 'vae') }, special: ['export'] }) },
     storekeeper: { title: 'أمين مخزن', build: () => ({ perms: { ...grant(['dashboard', 'suppliers', 'purchaseOrders'], 'v'), ...grant(['items', 'units', 'warehouses', 'stockBalances', 'stockIn', 'stockOut', 'transfers', 'stockRequests', 'purchaseQuotes', 'purchaseOrders'], 'vae'), ...grant(['branches', 'costCenters'], 'v') }, special: ['export'] }) },
     sales: { title: 'مندوب مبيعات', build: () => ({ perms: { ...grant(['dashboard', 'items', 'stockBalances'], 'v'), ...grant(['customers', 'salesItems', 'salesInvoices', 'salesQuotes', 'salesReturns', 'receipts'], 'vae') }, special: [] }) },
-    hr: { title: 'شئون العاملين', build: () => ({ perms: { ...grant(['dashboard'], 'v'), ...grant(['employees', 'girlsFixed', 'girlsTemp', 'bangladesh', 'costCenters', 'attendance', 'payroll', 'leaves', 'departments', 'workers', 'dailyLabor', 'advances'], 'vae') }, special: ['export'] }) },
+    hr: { title: 'شئون العاملين', build: () => ({ perms: { ...grant(['dashboard'], 'v'), ...grant(['employees', 'girlsFixed', 'girlsTemp', 'bangladesh', 'costCenters', 'attendance', 'payroll', 'longLoans', 'payLedger', 'loanLedger', 'leaves', 'departments', 'workers', 'dailyLabor', 'advances'], 'vae') }, special: ['export'] }) },
     maint: { title: 'الميكنة والصيانة', build: () => ({ perms: { ...grant(['dashboard', 'items', 'stockBalances'], 'v'), ...grant(['machines', 'machineOps', 'maintenanceOrders', 'maintenancePlan', 'stockOut'], 'vae') }, special: [] }) },
     viewer: { title: 'مشاهد', build: () => ({ perms: grant(permPages(), 'v'), special: [] }) },
     custom: { title: 'مخصص', build: () => ({ perms: { dashboard: 'v' }, special: [] }) },
@@ -4185,7 +4275,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       ['قواعد البيانات', ['customers', 'suppliers', 'salesItems', 'items', 'units', 'warehouses', 'branches', 'costCenters', 'crops', 'employees', 'girlsFixed', 'girlsTemp', 'bangladesh', 'workers', 'departments', 'machines']],
       ['حركات الخزينة والبنوك', ['receipts', 'payments', 'boxTransfers']], ['الموردون والمشتريات', ['supplierAccruals', 'purchaseOrders', 'purchaseInvoices', 'purchaseReturns']],
       ['المبيعات', ['salesInvoices', 'salesReturns', 'salesQuotes']], ['المخازن', ['stockIn', 'stockOut', 'transfers']], ['الحسابات', ['journal']],
-      ['العاملون والعمالة والميكنة', ['attendance', 'payroll', 'leaves', 'dailyLabor', 'advances', 'machineOps', 'maintenanceOrders', 'maintenancePlan']]];
+      ['العاملون والعمالة والميكنة', ['attendance', 'payroll', 'longLoans', 'leaves', 'dailyLabor', 'advances', 'machineOps', 'maintenanceOrders', 'maintenancePlan']]];
     const listed = new Set(groups.flatMap(g => g[1])); const rest = tables.filter(x => !listed.has(x)); if (rest.length) groups.push(['أخرى', rest]);
     content.innerHTML = `
       <div class="card" style="margin-bottom:18px"><div class="card-body imp-help">
@@ -4205,9 +4295,9 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // المستند الذي يحتاج اعتماداً لا يُرحّل ولا يؤثر في أي رصيد حتى تكتمل كل مستوياته
   // =====================================================================
   const APPR_MODULES = ['journal', 'openingBalances', 'receipts', 'payments', 'boxTransfers', 'supplierAccruals', 'salesInvoices', 'salesReturns', 'purchaseInvoices', 'purchaseReturns',
-    'stockIn', 'stockOut', 'transfers', 'payroll', 'dailyLabor', 'advances', 'maintenanceOrders'];
+    'stockIn', 'stockOut', 'transfers', 'payroll', 'longLoans', 'dailyLabor', 'advances', 'maintenanceOrders'];
   const QTY_MODULES = ['stockIn', 'stockOut', 'transfers'];
-  const amountOf = (t, r) => t === 'openingBalances' ? (obDr(r) || obCr(r)) : t === 'payroll' ? (+r.basic + +r.allowances - +r.deductions) : t === 'dailyLabor' ? r.days * r.wage
+  const amountOf = (t, r) => t === 'openingBalances' ? (obDr(r) || obCr(r)) : t === 'payroll' ? payNet(r) : t === 'dailyLabor' ? r.days * r.wage
     : t === 'maintenanceOrders' ? +r.cost || 0 : t === 'stockIn' || t === 'stockOut' ? (docTotals(r).sub ? docTotals(r).net : docTotals(r).qty) : QTY_MODULES.includes(t) ? +r.qty || 0 : +r.amount || 0;
   const apprGlobal = () => db.approvalCfg || {};
   const apprCfg = t => apprGlobal().modules?.[t];
@@ -4928,7 +5018,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     { id: 'payrollRep', group: 'شئون العاملين', title: 'كشف الرواتب', need: 'payroll', run: (f, t) => {
       const list = eff('payroll').filter(r => inRange(r.month, f && f.slice(0, 7), t && t.slice(0, 7))).sort((a, b) => a.month.localeCompare(b.month));
       return { cols: [col('الشهر'), col('الموظف'), col('فئة المرتبات'), col('الأساسي', M$), col('البدلات', M$), col('الاستقطاعات', M$), col('الصافي', M$), col('الحالة')],
-        rows: list.map(r => [r.month, r.employee, r.group || '', +r.basic, +r.allowances, +r.deductions, r.basic + r.allowances - r.deductions, r.paid || 'مصروف']) };
+        rows: list.map(r => [r.month, r.employee, r.group || '', +r.basic, (+r.allowances || 0) + (+r.overtime || 0) - (+r.penalties || 0), payDed(r), payNet(r), r.paid || 'مصروف']) };
     } },
     { id: 'attRep', group: 'شئون العاملين', title: 'ملخص الحضور والانصراف', need: 'attendance', run: (f, t) => {
       const list = db.attendance.filter(r => inRange(r.date, f, t)); const st = ['حاضر', 'متأخر', 'غائب', 'إجازة'];
@@ -4943,7 +5033,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       const inP = d => inRange(d, f, t), mIn = m => m && inRange(m + '-15', f, t);
       const staffCC = n => staffOf(n)?.costCenter || '';
       const issue = cc => sum(stockRows('stockOut').filter(l => l.doc.costCenter === cc && inP(l.doc.date)), l => baseQty(l) * (+db.items.find(i => i.name === l.item)?.cost || 0));
-      const sal = cc => sum(eff('payroll').filter(r => mIn(r.month) && staffCC(r.employee) === cc), r => +r.basic + +r.allowances - +r.deductions);
+      const sal = cc => sum(eff('payroll').filter(r => mIn(r.month) && staffCC(r.employee) === cc), payNet);
       const lab = cc => sum(eff('dailyLabor').filter(r => inP(r.date) && staffCC(r.worker) === cc), r => r.days * r.wage);
       const exp = cc => sum(db.expenseOrders.filter(r => r.costCenter === cc && inP(r.date) && ['معتمد', 'مدفوع'].includes(r.status)), r => r.amount);
       const rows = db.costCenters.map(c => { const v = [sal(c.name), lab(c.name), issue(c.name), exp(c.name)]; const tot = v.reduce((a, b) => a + b, 0);
