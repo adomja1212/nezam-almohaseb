@@ -1513,3 +1513,32 @@ tbody tr:hover td { background: #f7f9fc; }
 /* أزرار الرفض الجماعي */
 .btn.danger-t { color: #b42318; border-color: #f3c3bd; }
 .btn.danger-t:hover:not(:disabled) { background: #fff4f2; }
+
+/* ===== سركي الموظف (مفردات الراتب) ===== */
+.slip-prev { display: grid; gap: 14px; max-height: 62vh; overflow: auto; background: #eef1f5; padding: 12px; border-radius: 10px; }
+.slip-page { background: #fff; padding: 10mm; box-shadow: 0 2px 10px #0002; max-width: 210mm; margin: 0 auto; width: 100%; box-sizing: border-box; }
+.slip { border: 2px solid #1c51ae; border-radius: 8px; padding: 10px 14px; color: #111; font-size: 13px; background: #fff; }
+.slip-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 3px double #1c51ae; padding-bottom: 6px; margin-bottom: 8px; }
+.slip-head small { display: block; color: #555; }
+.slip-title { text-align: center; font-weight: 800; font-size: 16px; color: #1c51ae; }
+.slip-title span { display: block; font-size: 13px; color: #333; font-weight: 700; }
+.slip-no { font-family: monospace; color: #555; direction: ltr; }
+.slip-emp { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1fr; gap: 4px 10px; margin-bottom: 8px; }
+.slip-t { width: 100%; border-collapse: collapse; }
+.slip-t th, .slip-t td { border: 1px solid #9aa6b8; padding: 4px 8px; }
+.slip-t th { background: #e9effa; color: #0b3d91; }
+.slip-t tfoot td { font-weight: 800; background: #f4f6fa; }
+.slip-t .num { text-align: center; font-variant-numeric: tabular-nums; }
+.slip-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.slip-net { border: 2px solid #b45309; background: #fff7e6; border-radius: 6px; padding: 6px 14px; font-weight: 700; }
+.slip-net b { font-size: 16px; margin-inline-start: 8px; }
+.slip-loan { color: #444; font-size: 12px; }
+.slip-sign { text-align: center; min-width: 220px; color: #333; }
+.slip-sign span { display: block; border-top: 1px dashed #000; margin-bottom: 4px; height: 26px; }
+.slip-copy { font-size: 18px; font-weight: 800; color: #555; letter-spacing: .03em; }
+.slip-cut { border-top: 1px dashed #9aa4b6; margin: 8mm 0; }
+@media print {
+  .slips-print .slip-page { box-shadow: none; padding: 0; max-width: none; page-break-after: always; break-after: page; }
+  .slips-print .slip-page:last-child { page-break-after: auto; break-after: auto; }
+  .slips-print .slip { break-inside: avoid; }
+}
