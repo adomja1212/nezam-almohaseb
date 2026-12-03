@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 14:52 · 51f2c21';
+  const APP_VERSION = '03/12/2026 15:00 · 12d5c81';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -1450,17 +1450,17 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       C('no', 'رقم الحركة', CODE),
       C('month', 'الشهر', { input: 'month' }),
       C('group', 'الحساب الرئيسي (فئة المرتبات)', { render: plain, input: 'select', options: () => payGroupOpts().filter(([g]) => payGroups().includes(g)) }),
-      C('employee', 'الموظف / العامل', { input: 'select', dep: ['group'], options: v => allStaff().filter(x => !v?.group || x.group === v.group).map(x => [x.name, `${x.name} — ${pageInfo(x._t).title}`]) }),
+      C('employee', 'الموظف / العامل', { input: 'select', dep: ['group'], aka: ['الاسم', 'اسم الموظف', 'اسم العامل', 'الموظف'], options: v => allStaff().filter(x => !v?.group || x.group === v.group).map(x => [x.name, `${x.name} — ${pageInfo(x._t).title}`]) }),
       C('costType', 'نوع التكلفة', { render: plain, input: 'select', options: () => COST_TYPES }),
       C('expAcc', 'حساب المصروف', { compute: r => accLabel(acc(payAccs(r.group, r.costType).exp) || { code: '', name: '' }), render: v => `<span class="hint">${esc(v)}</span>` }),
       C('basic', 'الأساسي', { ...M, total: true }), C('allowances', 'البدلات والحوافز', { ...M, total: true }), C('overtime', 'الإضافي', { ...M, total: true, optional: true }),
       C('penalties', 'الجزاءات والغياب', { ...M, total: true, optional: true }),
       C('gross', 'الإجمالي', computed(r => payGross(r), { total: true })),
       C('deductions', 'التأمينات والاستقطاعات', { ...M, total: true, aka: ['الاستقطاعات', 'التأمينات'] }), C('advance', 'خصم سلفة شهرية', { ...M, total: true, optional: true, aka: ['السلفة الشهرية', 'سلفة شهرية'] }),
-      C('loanInst', 'قسط السلفة الطويلة', { ...M, total: true, optional: true, aka: ['قسط السلفة', 'السلفة الطويلة'] }),
+      C('loanInst', 'قسط السلفة الطويلة', { ...M, total: true, optional: true, aka: ['قسط السلفة', 'السلفة الطويلة', 'السلف الطويلة', 'خصم السلف الطويلة', 'خصم السلفة الطويلة', 'خصم سلفة طويلة', 'خصم السلف', 'قسط السلف'] }),
       C('net', 'صافي الراتب', computed(r => payNet(r), { total: true, render: v => `<b>${money(v)}</b>` })),
       C('paid', 'الحالة', status('مستحق', 'مصروف')), boxField('يُصرف من')],
-      defaults: () => ({ allowances: 0, overtime: 0, penalties: 0, deductions: 0, advance: 0, loanInst: 0, paid: 'مستحق', costType: 'إدارية', box: db.cashboxes.find(b => b.type === 'بنك')?.name }),
+      defaults: () => ({ allowances: 0, overtime: 0, penalties: 0, deductions: 0, advance: 0, paid: 'مستحق', costType: 'إدارية', box: db.cashboxes.find(b => b.type === 'بنك')?.name }),
       // اختيار الموظف أو الشهر: الأساسي من قاعدة البيانات، وقسط السلفة الطويلة المستحق تلقائياً
       onSelect: { employee: (f, v) => { const e = staffOf(v); if (e) { f.basic.value = e.salary; if (e.group) f.group.value = e.group; if (e.costType && f.costType) f.costType.value = e.costType; }
           const li = f.namedItem('loanInst'); if (li) li.value = loanDue(v, f.namedItem('month')?.value) || 0; },
@@ -1468,8 +1468,14 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       actions: [{ icon: 'pay', title: 'صرف الراتب', write: true, show: r => r.paid === 'مستحق', fn: r => {
         const x = db.payroll.find(p => p.id === r.id); if (!x || !can('payroll', 'e')) return denied();
         x.paid = 'مصروف'; submitForApproval('payroll', x, true); save(); renderPage(); renderNav(); toast(`تم صرف راتب ${x.employee} من ${x.box}`); } }],
-      validate: (d, rec) => db.payroll.some(p => p !== rec && p.month === d.month && p.employee === d.employee) ? `راتب ${d.employee} عن ${d.month} مسجل من قبل`
-        : payNet(d) < 0 ? 'الاستقطاعات أكبر من إجمالي الراتب' : '' },
+      validate: (d, rec) => {
+        // الشيت بدون عمود خصم السلف الطويلة (أو فارغ): يُحسب القسط المستحق تلقائياً من السلف السارية
+        if (d.loanInst === '' || d.loanInst == null) d.loanInst = importing ? loanDue(d.employee, d.month) || 0 : 0;
+        if (!d.group) d.group = staffOf(d.employee)?.group || '';
+        if (!d.costType) d.costType = staffOf(d.employee)?.costType || 'إدارية';
+        if ((d.basic === '' || d.basic == null) && staffOf(d.employee)) d.basic = +staffOf(d.employee).salary || 0;
+        return db.payroll.some(p => p !== rec && p.month === d.month && p.employee === d.employee) ? `راتب ${d.employee} عن ${d.month} مسجل من قبل`
+        : payNet(d) < 0 ? 'الاستقطاعات أكبر من إجمالي الراتب' : ''; } },
     longLoans: { title: 'السلف الطويلة', sub: 'تُصرف مرة واحدة وتُخصم أقساطاً شهرية من سركي المرتبات تلقائياً · يُرحّل: من حـ/ قروض العاملين طويلة الأجل إلى حـ/ الخزينة', single: 'سلفة طويلة', key: 'no', cols: [
       C('no', 'رقم السلفة', CODE),
       C('date', 'تاريخ الصرف', D),
@@ -1676,13 +1682,16 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const a = String(id).startsWith('acct/') && acc(id.slice(5));
     return a ? { title: a.name, sub: `حساب ${a.code} — الحركات والرصيد`, render: () => { state.ledger = a.code; return renderLedger(); } } : null;
   };
+  // صفحة سركي لكل حساب مرتبات (sarki/<كود حساب المرتبات المستحقة>)
+  const sarkiGroupOf = id => { const m = String(id).match(/^sarki\/(.+)$/); if (!m) return null; const a = acc(m[1]); return a ? a.name.replace(SUFFIX, '') : null; };
+  const sarkiPageInfo = id => { const g = sarkiGroupOf(id); return g ? { title: `سركي ${g}`, sub: `شيت ${g} بالشهور — حساب ${id.slice(6)} — يقرأ خصم السلف الطويلة من المرتبات`, render: () => renderSarki(g, id.slice(6)) } : null; };
   const catPageInfo = id => {
     const m = String(id).match(/^(cust|supp)\/(.+)$/); if (!m) return null;
     const t = m[1] === 'cust' ? 'customers' : 'suppliers', cat = m[2];
     if (!(t === 'customers' ? custCats() : suppCats()).includes(cat)) return null;
     return { title: cat, sub: `${t === 'customers' ? 'عملاء' : 'موردو'} تصنيف ${cat}`, render: () => { state.filter = cat; return renderModule(t); } };
   };
-  const pageInfo = id => pages[id] || modules[id] || boxPageInfo(id) || whPageInfo(id) || acctPageInfo(id) || catPageInfo(id) || repPageInfo(id);
+  const pageInfo = id => pages[id] || modules[id] || sarkiPageInfo(id) || boxPageInfo(id) || whPageInfo(id) || acctPageInfo(id) || catPageInfo(id) || repPageInfo(id);
 
   // ---------- القائمة الجانبية ----------
   const nav = [
@@ -1698,7 +1707,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       'expenseOrders', 'supplierPayReqs',
       { title: 'التقارير المحاسبية', icon: 'trend', items: ['rep/accRep', 'rep/boxRep', 'rep/suppRep', 'rep/custRep', 'rep/expRep', 'rep/revRep', 'rep/treasuryDaily', 'rep/cashflow', 'bankMoves', 'stockBalances', 'rep/stkValue', 'rep/payrollRep', 'rep/apaging', 'rep/araging', 'rep/expgroups', 'rep/payParties', 'rep/monthly'] }] },
     { title: 'إدارة التكاليف', icon: 'trend', items: ['rep/costRep', 'costCenters', 'crops', 'stockOut'] },
-    { title: 'إدارة شئون العاملين', icon: 'users', items: ['attendance', 'payroll', 'longLoans', 'payLedger', 'loanLedger', 'leaves', 'rep/payrollRep', 'rep/attRep', 'rep/deptRep'] },
+    { title: 'إدارة شئون العاملين', icon: 'users', items: ['attendance',
+      { title: 'سركي المرتبات', icon: 'cash', items: () => [...payGroupOpts().map(([g]) => 'sarki/' + payAccs(g).liab), 'payroll', 'longLoans', 'payLedger', 'loanLedger'] }, 'leaves', 'rep/payrollRep', 'rep/attRep', 'rep/deptRep'] },
     { title: 'إدارة شئون العمالة', icon: 'hardhat', items: ['dailyLabor', 'advances', 'rep/laborRep'] },
     { title: 'إدارة المشتريات', icon: 'cart', items: ['purchaseQuotes', 'purchaseOrders', 'purchaseInvoices', 'purchaseReturns', 'rep/purRep'] },
     { title: 'إدارة المبيعات', icon: 'sales', items: ['salesQuotes',
@@ -1755,7 +1765,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     if (!can(p)) return '';
     const fav = prefs.fav.includes(p), info = pageInfo(p);
     return `<div class="nav-leaf ${state.page === p ? 'active' : ''}">
-      <a href="#${p}" data-page="${p}"><span class="emo">${EMO[p] || (p.startsWith('rep/') ? '📑' : p.startsWith('st/') ? '📈' : p.startsWith('wh/') ? '🏬' : p.startsWith('box/') ? (isBankBox(db.cashboxes.find(b => 'box/' + b.id === p)) ? '🏦' : '💵') : p.startsWith('acct/') ? '📒' : p.startsWith('cust/') ? '🤝' : p.startsWith('supp/') ? '🚚' : '•')}</span><span class="nav-title">${info.title}${withPath ? `<small>${pagePath[p].titles.join(' › ')}</small>` : ''}</span>${badge(badges[p]?.() || 0)}</a>
+      <a href="#${p}" data-page="${p}"><span class="emo">${EMO[p] || (p.startsWith('rep/') ? '📑' : p.startsWith('sarki/') ? '🧾' : p.startsWith('st/') ? '📈' : p.startsWith('wh/') ? '🏬' : p.startsWith('box/') ? (isBankBox(db.cashboxes.find(b => 'box/' + b.id === p)) ? '🏦' : '💵') : p.startsWith('acct/') ? '📒' : p.startsWith('cust/') ? '🤝' : p.startsWith('supp/') ? '🚚' : '•')}</span><span class="nav-title">${info.title}${withPath ? `<small>${pagePath[p].titles.join(' › ')}</small>` : ''}</span>${badge(badges[p]?.() || 0)}</a>
       <button class="star ${fav ? 'on' : ''}" data-fav="${p}" title="${fav ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}" aria-pressed="${fav}">${fav ? '★' : '☆'}</button></div>`;
   }
   function groupHTML(g, key, lvl) {
@@ -2897,6 +2907,52 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     $$('[data-go]', content).forEach(b => b.onclick = () => goTo(b.dataset.go, ['payroll', 'dailyLabor', 'advances'].includes(b.dataset.go) ? '' : b.dataset.q));
   }
 
+  // ---------- سركي حساب مرتبات: شيت الشهر لكل الموظفين ----------
+  function renderSarki(group, code) {
+    const SM = state.sarkiMonth ||= {}, cur = today().slice(0, 7);
+    const lines = db.payroll.filter(r => (r.group || staffOf(r.employee)?.group) === group);
+    const months = [...new Set([cur, ...lines.map(r => r.month)])].filter(Boolean).sort().reverse();
+    const month = SM[code] && months.includes(SM[code]) ? SM[code] : SM[code] || months[0];
+    const list = lines.filter(r => r.month === month).sort((a, b) => String(a.employee).localeCompare(String(b.employee), 'ar'));
+    const staff = allStaff().filter(x => x.group === group && x.status !== 'موقوف'), missing = staff.filter(x => !list.some(r => r.employee === x.name));
+    const cols = [['basic', 'الأساسي'], ['allowances', 'البدلات والحوافز'], ['overtime', 'الإضافي'], ['penalties', 'الجزاءات والغياب'], ['gross', 'الإجمالي'], ['deductions', 'التأمينات والاستقطاعات'], ['advance', 'سلفة شهرية'], ['loanInst', 'قسط السلفة الطويلة'], ['net', 'الصافي']];
+    const val = (r, k) => k === 'gross' ? payGross(r) : k === 'net' ? payNet(r) : +r[k] || 0;
+    const stOf = r => r.appr && r.appr.status !== 'approved' ? (r.appr.status === 'rejected' ? 'مرفوض' : 'بانتظار الاعتماد') : r.paid || 'مستحق';
+    const canW = can('payroll', 'a'), due = list.filter(r => r.paid !== 'مصروف' && (!r.appr || r.appr.status === 'approved'));
+    content.innerHTML = `<div class="card"><div class="card-head"><div><h3>سركي ${esc(group)} — شهر ${esc(month)}</h3>
+        <div class="sub">${list.length} موظف في الشيت${missing.length ? ` · ${missing.length} موظف في قاعدة البيانات ليس لهم سطر هذا الشهر` : ''} · قسط السلفة الطويلة يُقرأ من الشيت أو يُحسب تلقائياً من السلف السارية</div></div>
+        <div class="spacer"></div>
+        <div class="toolbar">
+          <label class="date-f">الشهر <input class="input" type="month" id="skMonth" value="${esc(month)}" list="skMonths"></label><datalist id="skMonths">${months.map(m => `<option value="${m}">`).join('')}</datalist>
+          ${canW ? `<button class="btn ghost" id="skGen" ${missing.length ? '' : 'disabled'}>${icons.plus}إنشاء سركي الشهر من قاعدة البيانات (${missing.length})</button>
+          <button class="btn ghost" id="skImport">${icons.export}استيراد شيت الشهر (Excel)</button>
+          <button class="btn ghost" id="skAdd">${icons.plus}سطر جديد</button>
+          <button class="btn primary" id="skPay" ${due.length ? '' : 'disabled'}>صرف الكل (${due.length})</button>` : ''}
+          <button class="btn ghost" data-print-page>${icons.print}طباعة</button>
+        </div></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>#</th><th>الموظف</th>${cols.map(([, l]) => `<th class="num">${l}</th>`).join('')}<th>الحالة</th><th></th></tr></thead>
+        <tbody>${list.map((r, i) => `<tr><td class="num">${i + 1}</td><td>${esc(r.employee)}</td>${cols.map(([k]) => `<td class="num">${k === 'net' ? `<b>${money(val(r, k))}</b>` : money(val(r, k))}</td>`).join('')}
+          <td>${pill(stOf(r))}</td><td><div class="row-actions">${canW ? `<button data-skedit="${r.id}" title="تعديل">${icons.edit || '✎'}</button>` : ''}</div></td></tr>`).join('') || `<tr><td colspan="${cols.length + 4}" class="empty">لا يوجد سركي لهذا الشهر — أنشئه من قاعدة البيانات أو استورد شيت الشهر</td></tr>`}</tbody>
+        ${list.length ? `<tfoot><tr><td></td><td>الإجمالي</td>${cols.map(([k]) => `<td class="num">${money(sum(list, r => val(r, k)))}</td>`).join('')}<td></td><td></td></tr></tfoot>` : ''}
+      </table></div></div>`;
+    $('#skMonth').onchange = e => { SM[code] = e.target.value; renderPage(); };
+    $$('[data-skedit]', content).forEach(b => b.onclick = () => openRecordForm('payroll', db.payroll.find(x => x.id === b.dataset.skedit)));
+    $('#skAdd')?.addEventListener('click', () => openRecordForm('payroll', null, { group, month }));
+    $('#skImport')?.addEventListener('click', () => openImport('payroll', { group, month, _title: `سركي ${group} ${month}` }));
+    $('#skGen')?.addEventListener('click', () => {
+      if (!confirm(`إنشاء سطر لكل موظف (${missing.length}) في سركي ${group} لشهر ${month} بالأساسي من قاعدة البيانات وقسط السلفة الطويلة المستحق؟`)) return;
+      const box = db.cashboxes.find(b => b.type === 'بنك')?.name || db.cashboxes[0]?.name;
+      missing.forEach(x => { const rec = { id: genId(), no: autoNo('payroll', 'no'), month, group, employee: x.name, costType: x.costType || 'إدارية', basic: +x.salary || 0, allowances: 0, overtime: 0, penalties: 0, deductions: 0, advance: 0, loanInst: loanDue(x.name, month) || 0, paid: 'مستحق', box };
+        db.payroll.push(rec); submitForApproval('payroll', rec, true); cache = {}; });
+      save(); renderNav(); renderPage(); toast(`تم إنشاء ${missing.length} سطر في سركي ${group} — ${month}`, 5000);
+    });
+    $('#skPay')?.addEventListener('click', () => {
+      if (!confirm(`صرف ${due.length} راتب (${money(sum(due, payNet))}) من سركي ${group} — ${month}؟`)) return;
+      due.forEach(x => { x.paid = 'مصروف'; submitForApproval('payroll', x, true); }); cache = {}; save(); renderNav(); renderPage(); toast(`تم صرف ${due.length} راتب`);
+    });
+  }
+
   // ---------- دفتر سركي المرتبات / دفتر السلف الطويلة: كشف حساب لكل موظف ----------
   function renderStaffLedger(kind) {
     const P = kind === 'pay', SL = state.staffLedger ||= {};
@@ -3312,6 +3368,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     if (String(page).startsWith('rep/')) { const r = REPORTS.find(x => x.id === page.slice(4)); return !!r && act === 'v' && can(r.need); }
     if (String(page).startsWith('wh/')) return act === 'v' && ['stockIn', 'stockOut', 'transfers', 'stockBalances', 'items'].some(x => String(u.perms?.[x] || '').includes('v'));
     if (String(page).startsWith('acct/')) return act === 'v' && can('ledger');
+    if (String(page).startsWith('sarki/')) return can('payroll', act);
     if (String(page).startsWith('cust/')) return can('customers', act);
     if (String(page).startsWith('supp/')) return can('suppliers', act);
     if (page === 'bankMoves' || String(page).startsWith('box/')) return act === 'v' && ['receipts', 'payments', 'boxTransfers', 'cashboxes'].some(x => String(u.perms?.[x] || '').includes('v'));
@@ -5455,7 +5512,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   const tabs = { list: [], view: {} };
   try { const t = JSON.parse(localStorage.getItem(TABS_KEY)); if (Array.isArray(t?.list)) tabs.list = t.list.filter(x => typeof x === 'string').slice(0, MAX_TABS); } catch {}
   const saveTabs = () => { try { localStorage.setItem(TABS_KEY, JSON.stringify({ list: tabs.list })); } catch {} };
-  const tabIcon = p => EMO[p] || (p.startsWith('rep/') ? '📑' : p.startsWith('st/') ? '📈' : p.startsWith('wh/') ? '🏬' : p.startsWith('box/') ? (isBankBox(db.cashboxes.find(b => 'box/' + b.id === p)) ? '🏦' : '💵') : p.startsWith('acct/') ? '📒' : p.startsWith('cust/') ? '🤝' : p.startsWith('supp/') ? '🚚' : '📄');
+  const tabIcon = p => EMO[p] || (p.startsWith('rep/') ? '📑' : p.startsWith('sarki/') ? '🧾' : p.startsWith('st/') ? '📈' : p.startsWith('wh/') ? '🏬' : p.startsWith('box/') ? (isBankBox(db.cashboxes.find(b => 'box/' + b.id === p)) ? '🏦' : '💵') : p.startsWith('acct/') ? '📒' : p.startsWith('cust/') ? '🤝' : p.startsWith('supp/') ? '🚚' : '📄');
   function renderTabs() {
     const bar = $('#tabBar'); if (!bar) return;
     tabs.list = tabs.list.filter(p => pageInfo(p) && can(p));
