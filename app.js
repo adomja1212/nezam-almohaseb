@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 00:01 · 41a4414';
+  const APP_VERSION = '04/12/2026 00:20 · f8736b4';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -509,7 +509,9 @@
   // سطور سركي الموظف: بالاسم أو بكود الموظف في نفس الفئة (لو الاسم في الشيت مكتوب بشكل مختلف)
   // حركة سلفة طويلة تخص الموظف: بكود الموظف (الأساس) أو بالاسم
   const empKeys = emp => memo('ek:' + emp, () => new Set(allStaff().filter(x => x.name === emp && x.code != null && String(x.code).trim()).map(x => (x.group || '') + '|' + String(x.code).trim())));
-  const loanOf = (l, emp) => l.employee === emp || !!(l.empCode && empKeys(emp).has((l.group || staffOf(l.employee)?.group || '') + '|' + String(l.empCode).trim()));
+  // الحركة اللي معاها كود: تتبع الكود فقط (حتى لو الاسم متكرر)، والحركة القديمة بدون كود: بالاسم
+  const loanOf = (l, emp) => { const lc = String(l.empCode ?? '').trim(), ks = empKeys(emp);
+    return lc && ks.size ? ks.has((l.group || staffOf(l.employee)?.group || '') + '|' + lc) : l.employee === emp; };
   const loanPayOf = emp => memo('lpo:' + emp, () => { const ks = new Set(allStaff().filter(x => x.name === emp && x.code != null && String(x.code).trim()).map(x => (x.group || '') + '|' + String(x.code).trim()));
     return loanPay().filter(p => p.employee === emp || ks.size && p.empCode != null && String(p.empCode).trim() && ks.has((p.group || staffOf(p.employee)?.group || '') + '|' + String(p.empCode).trim())); });
   const loanAlloc = emp => memo('la:' + emp, () => { let pool = sum(loanPayOf(emp), p => +p.loanInst || 0) + sum(eff('longLoans').filter(l => loanOf(l, emp) && loanIn(l)), l => +l.amount || 0); const m = {};
@@ -3520,7 +3522,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const mC = SH ? (slipTplMap(group, SH)['head:m'] || [])[0] : undefined, serOf = r => { const v = mC != null ? r.sheet?.[mC] : ''; return v !== '' && v != null && isFinite(+v) ? +v : r.sheetRow || 1e9; };
     list = [...list].sort((a, b) => serOf(a) - serOf(b));
     openInfo(`سركي ${group} — ${month}`, `<div class="toolbar" style="margin-bottom:10px;flex-wrap:wrap">
-        <label class="date-f">الموظف <select class="input" id="slEmp"><option value="">كل الموظفين (${list.length})</option>${list.map(r => `<option value="${r.id}" ${r.id === only ? 'selected' : ''}>${serOf(r) < 1e9 ? serOf(r) + ' — ' : ''}${esc(r.employee)}${r.empCode ? ` (${esc(r.empCode)})` : ''}</option>`).join('')}</select></label>
+        <label class="date-f">الموظف <select class="input" id="slEmp"><option value="">كل الموظفين (${list.length})</option>${list.map(r => `<option value="${r.id}" ${r.id === only ? 'selected' : ''}>${r.empCode ? esc(r.empCode) + ' — ' : ''}${esc(r.employee)}</option>`).join('')}</select></label>
         <label class="date-f">النموذج <select class="input" id="slMode"><option value="both">نسختان (A4 = 2 × A5) — نسخة بتوقيع الموظف + نسخة الموظف</option><option value="sign">نسخة واحدة A5 — بتوقيع الموظف (استلمت السركي)</option></select></label>
         <button type="button" class="btn primary" id="slPrint">${icons.print}طباعة</button>
         ${SH ? `<button type="button" class="btn primary" id="slPdf">⬇ حفظ PDF</button>` : ''}
