@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 23:47 · 38362b8';
+  const APP_VERSION = '03/12/2026 23:53 · fd1a7a3';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3187,11 +3187,12 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const dup = [...hasM].filter(m => pay.filter(p => p.month === m).length > 1).sort();
     return `<div style="margin-top:10px"><b>كشف حساب السلف الطويلة — ${esc(emp)}</b>
       ${statementHTML(0, rows, { inc: 'مدين (سلفة)', dec: 'دائن (سداد)' })}
-      <div class="sub" style="margin-top:6px">شهور السركي المسجلة: ${allM.length ? allM.map(m => esc(monthLabel(m, true))).join('، ') : 'لا يوجد'}${miss.length ? ` — <b style="color:#b42318">الموظف مش موجود في سركي: ${miss.map(m => esc(monthLabel(m, true))).join('، ')}</b>` : ''}${zero.length ? ` — <b style="color:#b54708">سطره في السركي بدون خصم سلفة طويلة: ${zero.map(m => esc(monthLabel(m, true))).join('، ')}</b>` : ''}${dup.length ? ` — <b style="color:#b42318">له أكثر من سطر خصم في: ${dup.map(m => esc(monthLabel(m, true))).join('، ')}</b>` : ''}</div></div>`;
+      <div class="sub" style="margin-top:6px">شهور السركي المسجلة: ${allM.length ? allM.map(m => esc(monthLabel(m, true))).join('، ') : 'لا يوجد'}${miss.length ? ` — <b style="color:#b42318">الموظف مش موجود في سركي: ${miss.map(m => esc(monthLabel(m, true))).join('، ')}</b>` : ''}${zero.length ? ` — <b style="color:#b54708">سطره في السركي بدون خصم سلفة طويلة: ${zero.map(m => { const r = loanPayOf(emp).find(p => p.month === m), H = r?.sheet && (sheetHeadsOf(r.group || '', m) || db.payroll.find(x => x.month === m && x.sheetHeads)?.sheetHeads), c = H ? loanColOf(H) : -1;
+              return `${esc(monthLabel(m, true))} (${!r?.sheet ? 'السطر مش محفوظ معاه الشيت' : c < 0 ? 'عناوين الشيت مش لاقية عمود السلف الطويلة' : 'الشيت فيه ' + money(sheetNum(r.sheet[c]))}${r?.src ? '' : ' · اتضاف يدوي أو بالنموذج'})`; }).join('، ')}</b>` : ''}${dup.length ? ` — <b style="color:#b42318">له أكثر من سطر خصم في: ${dup.map(m => esc(monthLabel(m, true))).join('، ')}</b>` : ''}</div></div>`;
   }
   function loanSheetCheck() { const diffs = [], noCol = new Set(), cols = {};
     db.payroll.forEach(p => { if (!p.sheet) return; const g = p.group || staffOf(p.employee)?.group || '', k = g + '|' + p.month;
-      if (!(k in cols)) cols[k] = loanColOf(sheetHeadsOf(g, p.month));
+      if (!(k in cols)) cols[k] = loanColOf(sheetHeadsOf(g, p.month) || db.payroll.find(r => r.month === p.month && r.sheetHeads && r.sheet?.length === p.sheet.length)?.sheetHeads);
       const c = cols[k]; if (c < 0) { noCol.add(p.month); return; }
       const v = Math.round(sheetNum(p.sheet[c]) * 100) / 100; if (Math.abs(v - (+p.loanInst || 0)) > 0.005) diffs.push([p, v]); });
     return { diffs, noCol: [...noCol].sort() }; }
@@ -3283,6 +3284,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       const prev = mc.slice(0, j).filter(p => /^[ad]:/.test(roles[p])).slice(-8).map(colV);
       for (let a = 0; a < prev.length; a++) { let acc = prev[a]; for (let b = a + 1; b < prev.length; b++) { acc = acc.map((x, i) => x + prev[b][i]); if (same(acc, v)) { roles[c] = ''; return; } } } });
     best.hs.forEach((h, c) => { if (h && h in saved) roles[c] = saved[h]; });
+    // عمود السلف الطويلة (قيمة مالية) يُقرأ دائماً كقسط السلفة الطويلة حتى لو ربط قديم محفوظ غيّره
+    best.hs.forEach((h, c) => { const z = h.replace(/\s+/g, ''); if (/(سلف|قرض).*طويل|طويل.*(سلف|قرض)/.test(z) && !/رصيد|متبقي|باقي|عدد|اجمالي|مده/.test(z) && best.rows.some(r => +numOf(r[c]))) roles[c] = 'd:loanInst'; });
     return skApply({ ...best, roles, numOf });
   }
   function skApply(P) {
