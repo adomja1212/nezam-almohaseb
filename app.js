@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 22:32 · 2205e66';
+  const APP_VERSION = '03/12/2026 22:36 · bb16d4a';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3115,11 +3115,11 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     ['state', 'الموقف الإداري', h => /الموقف/.test(h)]];
   // أعمدة المبالغ: الأساسي والإجماليات عمود واحد، وباقي البنود يُجمع كل عمود في بنده ويظهر باسمه في السركي
   const SK_MONEY = [
-    ['sumAdd', 'إجمالي الإضافات (مراجعة)', h => /اجمالي.*اضاف/.test(h)],
+    ['sumAdd', 'إجمالي الإضافات (مراجعة)', h => /اجمالي.*اضاف/.test(h) && !/ساع/.test(h)],
     ['sumDed', 'إجمالي الاستقطاعات (مراجعة)', h => /اجمالي.*(استقطاع|خصم)/.test(h)],
-    ['net', 'صافي الراتب', h => /صافي/.test(h)],
-    ['gross', 'إجمالي الراتب', h => /اجمالي|الاجمالي/.test(h)],
-    ['basic', 'الأساسي', h => /اساسي/.test(h)],
+    ['net', 'صافي الراتب', h => /صافي|^(ال)?استحقاق$/.test(h)],
+    ['gross', 'إجمالي الراتب', h => /اجمالي|الاجمالي/.test(h) && !/اضافي|ساع/.test(h)],
+    ['basic', 'الأساسي', h => /اساسي/.test(h) && !/ساع/.test(h)],
     ['loanInst', 'خصم السلف الطويلة', h => /(سلف|قرض).*طويل|طويل.*(سلف|قرض)/.test(h.replace(/\s+/g, '')) || /قسط|قرض|^(خصم )?(ال)?طويله?( خصم)?$/.test(h)],
     ['advance', 'السلف الشهرية', h => /سلف/.test(h)],
     ['deductions', 'التأمينات والضرائب', h => /تامين|ضريب/.test(h)],
@@ -3129,7 +3129,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   const SK_SINGLE = ['sumAdd', 'sumDed', 'net', 'gross', 'basic'];
   const SK_DED_RX = /خصم|استقطاع|جزاء|غياب|سلف|تامين|ضريب|قسط|غرام|نقص|مرضي|بنصف اجر|بدون اجر/;
   // أعمدة عدد (أيام / ساعات / أجازات) ليست مبالغ — إلا لو مكتوب فيها "قيمة مالية"
-  const skCount = h => !/قيمه ماليه|(^|\s|\()مالي($|\s|\))|قيمه$/.test(h) && /ايام|يوم|اجاز|مؤثرات|ساعات|ساعه|حضور|نسبه|%|عدد/.test(h);
+  const skCount = h => /الساعه اساسي|^قيمه ساعه (نهاري|ليلي)/.test(h) || !/قيمه ماليه|(^|\s|\()مالي($|\s|\))|قيمه$|^قيمه|^اجمالي (ال)?اضافي/.test(h) && /ايام|يوم|اجاز|مؤثرات|ساعات|ساعه|حضور|نسبه|%|عدد/.test(h);
   const skSkip = h => /^(م|مسلسل|المسلسل|ن|#|رقم|الرقم)$/.test(h);
   function sarkiParse(X, wb) {
     let best = null;
@@ -3193,8 +3193,11 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       o.diff = 0;
       if (net != null) { const d = r2(payNet(o) - net); if (Math.abs(d) >= 1) { o.diff = d; if (d > 0) { o.deductions = r2(o.deductions + d); items.push({ n: 'استقطاعات أخرى', k: 'd', f: 'deductions', v: d }); } else { o.allowances = r2(o.allowances - d); items.push({ n: 'إضافات أخرى', k: 'a', f: 'allowances', v: -d }); } } }
       // الشيت بدون عمود السلف الطويلة: القسط المستحق يُحسب من السلف السارية ويُخصم من الصافي
-      o.autoLoan = P.cols.some(x => x.f === 'loanInst') ? 0 : loanDue(o.employee, month) || 0;
-      if (o.autoLoan) { o.loanInst += o.autoLoan; items.push({ n: 'قسط السلفة الطويلة (تلقائي)', k: 'd', f: 'loanInst', v: o.autoLoan }); }
+      // الشيت بدون عمود سلف طويلة: لو فيه عمود صافي، الصافي يفضل زي الشيت بالظبط — القسط يتاخد من «استقطاعات أخرى» (الفرق غير المفسَّر) ولا يُخصم مرة ثانية
+      const due = P.cols.some(x => x.f === 'loanInst') ? 0 : loanDue(o.employee, month) || 0;
+      o.autoLoan = net != null ? Math.min(due, Math.max(0, o.diff)) : due;
+      if (o.autoLoan) { o.loanInst += o.autoLoan; items.push({ n: 'قسط السلفة الطويلة (تلقائي)', k: 'd', f: 'loanInst', v: o.autoLoan });
+        if (net != null) { o.deductions = r2(o.deductions - o.autoLoan); const it = items.find(x => x.n === 'استقطاعات أخرى'); if (it) { it.v = r2(it.v - o.autoLoan); if (Math.abs(it.v) < 0.005) items.splice(items.indexOf(it), 1); } o.diff = r2(o.diff - o.autoLoan); } }
       o.exists = db.payroll.find(p => p.month === month && (p.group || staffOf(p.employee)?.group) === group && (o.code && p.empCode ? String(p.empCode) === String(o.code) : p.employee === o.employee));
       return o;
     });
