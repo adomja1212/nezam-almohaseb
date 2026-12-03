@@ -1556,3 +1556,6 @@ tbody tr:hover td { background: #f7f9fc; }
 .sk-full th, .sk-full td { white-space: nowrap; padding: 6px 8px; }
 .sk-full thead th { position: sticky; top: 0; z-index: 2; white-space: normal; min-width: 90px; max-width: 160px; vertical-align: bottom; background: #fff; }
 .sk-full tfoot td { position: sticky; bottom: 0; background: #f4f6fa; font-weight: 800; }
+
+.slip-sign b { display: block; font-size: 14px; color: #111; margin-bottom: 2px; }
+.slip-emp { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }

@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 18:49 · a77f781';
+  const APP_VERSION = '03/12/2026 19:15 · 5c8b1e4';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -62,7 +62,7 @@
 
   function save(opts = {}) {
     cache = {};
-    if (store.mode === 'local') { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(db)); } catch {} return; }
+    if (store.mode === 'local') { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(db)); } catch { toast('تعذّر الحفظ: امتلأت ذاكرة المتصفح — افتح البرنامج من رابط claude.ai أو GitHub (قاعدة بيانات سحابية) لحفظ البيانات الكبيرة', 8000); } return; }
     if (store.mode !== 'cloud') return;
     // يحسب الفرق بين الذاكرة وآخر حالة محفوظة، ويضيف عمليات الكتابة إلى الطابور فوراً
     const seen = new Set();
@@ -2939,7 +2939,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const SM = state.sarkiMonth ||= {}, cur = today().slice(0, 7);
     const lines = db.payroll.filter(r => (r.group || staffOf(r.employee)?.group) === group);
     const months = [...new Set([cur, ...lines.map(r => r.month)])].filter(Boolean).sort().reverse();
-    const month = SM[code] && months.includes(SM[code]) ? SM[code] : SM[code] || months[0];
+    // الشهر المعروض: آخر شهر اختاره المستخدم، وإلا آخر شهر له سركي (لا يظهر الشهر الحالي الفارغ فيبدو أن الشيت اختفى)
+    const month = SM[code] || lines.map(r => r.month).filter(Boolean).sort().pop() || cur;
     const list = lines.filter(r => r.month === month).sort((a, b) => String(a.employee).localeCompare(String(b.employee), 'ar'));
     const staff = allStaff().filter(x => x.group === group && x.status !== 'موقوف'), missing = staff.filter(x => !list.some(r => r.employee === x.name));
     const cols = [['basic', 'الأساسي'], ['allowances', 'البدلات والحوافز'], ['overtime', 'الإضافي'], ['penalties', 'الجزاءات والغياب'], ['gross', 'الإجمالي'], ['deductions', 'التأمينات والاستقطاعات'], ['advance', 'سلفة شهرية'], ['loanInst', 'قسط السلفة الطويلة'], ['net', 'الصافي']];
@@ -2947,7 +2948,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const stOf = r => r.appr && r.appr.status !== 'approved' ? (r.appr.status === 'rejected' ? 'مرفوض' : 'بانتظار الاعتماد') : r.paid || 'مستحق';
     const canW = can('payroll', 'a'), due = list.filter(r => r.paid !== 'مصروف' && (!r.appr || r.appr.status === 'approved'));
     // عرض الشيت الأصلي بكل أعمدته (لو الشهر أُضيف من شيت Excel)
-    const SH = db.settings.sarkiCols?.[group + '|' + month], full = !!SH && state.sarkiFull !== false;
+    const SH = sheetHeadsOf(group, month), full = !!SH && state.sarkiFull !== false;
     if (full) list.sort((a, b) => (a.sheetRow || 1e9) - (b.sheetRow || 1e9));
     const shNum = SH ? SH.map((h, c) => { const n = normAr(h); return !skSkip(n) && !SK_INFO.some(([, , t]) => t(n)) && list.some(r => typeof r.sheet?.[c] === 'number'); }) : [];
     // أعمدة المبالغ بفواصل الآلاف، وأعمدة البيانات (الكود / الرقم القومي / الحساب) كما هي في الشيت
@@ -2962,7 +2963,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           <button class="btn ghost" id="skImport">${icons.export}استيراد بالنموذج</button>
           <button class="btn ghost" id="skAdd">${icons.plus}سطر جديد</button>
           <button class="btn primary" id="skPay" ${due.length ? '' : 'disabled'}>صرف الكل (${due.length})</button>` : ''}
-          ${list.length ? `<button class="btn ghost" id="skSlips">🧾 سركي الموظفين (نسخة للتوقيع / نسخة الموظف)</button>` : ''}
+          ${list.length ? `<button class="btn ghost" id="skSlips">🧾 طباعة السركي (موظف أو الكل — نسخة أو نسختان)</button>` : ''}
           <button class="btn ghost" data-print-page>${icons.print}طباعة</button>
         </div></div>
       ${SH ? `<div class="tabbar sk-tabs"><button type="button" class="${full ? 'on' : ''}" data-skview="full">📄 الشيت كما هو (${SH.filter(Boolean).length} عمود)</button><button type="button" class="${full ? '' : 'on'}" data-skview="sum">🧾 ملخص السركي</button>
@@ -2986,7 +2987,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     $('#skImport')?.addEventListener('click', () => openImport('payroll', { group, month, _title: `سركي ${group} ${month}` }));
     $('#skMonthXl')?.addEventListener('click', () => sarkiMonthDlg(group, code, month));
     $('#skSlips')?.addEventListener('click', () => sarkiSlipsDlg(group, month, list));
-    $$('[data-skslip]', content).forEach(b => b.onclick = () => sarkiSlipsDlg(group, month, list.filter(r => r.id === b.dataset.skslip)));
+    $$('[data-skslip]', content).forEach(b => b.onclick = () => sarkiSlipsDlg(group, month, list, b.dataset.skslip));
     $('#skGen')?.addEventListener('click', () => {
       if (!confirm(`إنشاء سطر لكل موظف (${missing.length}) في سركي ${group} لشهر ${month} بالأساسي من قاعدة البيانات وقسط السلفة الطويلة المستحق؟`)) return;
       const box = db.cashboxes.find(b => b.type === 'بنك')?.name || db.cashboxes[0]?.name;
@@ -2999,6 +3000,14 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       due.forEach(x => { x.paid = 'مصروف'; submitForApproval('payroll', x, true); }); cache = {}; save(); renderNav(); renderPage(); toast(`تم صرف ${due.length} راتب`);
     });
   }
+
+  // عناوين شيت الشهر: محفوظة على أول سطر من الشيت (والقديم في الإعدادات)
+  const sheetHeadsOf = (group, month) => db.payroll.find(r => r.month === month && r.sheetHeads && (r.group || staffOf(r.employee)?.group) === group)?.sheetHeads || db.settings.sarkiCols?.[group + '|' + month] || null;
+  // بنود السركي من أعمدة الشيت: a استحقاق / d استقطاع / i بيان — اختيار المستخدم لكل حساب مرتبات، وإلا من ربط الأعمدة
+  const SLIP_KINDS = [['', '— لا يظهر —'], ['a', 'استحقاق'], ['d', 'استقطاع'], ['i', 'بيان (معلومة)']];
+  const slipCfgOf = (group, SH, r) => { const saved = db.settings.slipCols?.[group]; if (saved && Object.keys(saved).length) return saved;
+    const its = new Map((r?.items || []).map(x => [x.n, x.k])), o = {};
+    (SH || []).forEach(h => { if (its.has(h)) o[h] = its.get(h); else if (/اساسي/.test(normAr(h))) o[h] = 'a'; }); return o; };
 
   // ---------- إضافة شهر من شيت Excel: قراءة الأعمدة تلقائياً ----------
   // أعمدة البيانات (نص): تُحفظ في قاعدة بيانات الموظفين
@@ -3147,16 +3156,18 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         });
         cache = {};
         // الشيت كما هو: كل الأعمدة من أول عمود لآخر عمود (العناوين مرة لكل شهر، والقيم في سطر كل موظف)
-        const nc = P.heads.length, SCK = group + '|' + month; db.settings.sarkiCols = { ...(db.settings.sarkiCols || {}), [SCK]: P.heads };
+        const nc = P.heads.length;
         L.forEach((o, i) => { o.sheet = Array.from({ length: nc }, (_, c) => { const v = P.rows[i][c]; return v instanceof Date ? isoOf(v) : v ?? ''; }); o.sheetRow = i + 1; });
         L.forEach(o => {
           const box = /بنك/.test(o.info.payMethod || '') && bank ? bank : /خزين/.test(o.info.payMethod || '') && cashB ? cashB : bank || cashB;
-          const vals = { month, group, employee: o.employee, costType: staffOf(o.employee)?.costType || skCostType(o.info.dept, o.info.job), basic: o.basic, allowances: o.allowances, overtime: o.overtime, penalties: o.penalties, deductions: o.deductions, advance: o.advance, loanInst: o.loanInst, items: o.items, itemsFull: true, box, src: 'sheet', sheet: o.sheet, sheetRow: o.sheetRow };
+          const vals = { month, group, employee: o.employee, costType: staffOf(o.employee)?.costType || skCostType(o.info.dept, o.info.job), basic: o.basic, allowances: o.allowances, overtime: o.overtime, penalties: o.penalties, deductions: o.deductions, advance: o.advance, loanInst: o.loanInst, items: o.items, itemsFull: true, box, src: 'sheet', sheet: o.sheet, sheetRow: o.sheetRow, ...(o.sheetRow === 1 ? { sheetHeads: P.heads } : {}) };
           const ex = db.payroll.find(p => p.month === month && p.employee === o.employee);
           if (ex) { Object.assign(ex, vals); submitForApproval('payroll', ex, true); }
           else { const rec = { id: genId(), no: autoNo('payroll', 'no'), ...vals, paid: 'مستحق' }; db.payroll.push(rec); submitForApproval('payroll', rec, true); } });
         cache = {};
-        (state.sarkiMonth ||= {})[code] = month; save({ settings: true }); closeModal(); renderNav(); renderPage();
+        // لو شهر مستبدل: عناوين الشيت تُحذف من السطور القديمة (تبقى على أول سطر في الشيت الجديد فقط)
+        db.payroll.forEach(r => { if (r.month === month && (r.group || staffOf(r.employee)?.group) === group && r.sheetHeads && r.sheetRow !== 1) delete r.sheetHeads; });
+        (state.sarkiMonth ||= {})[code] = month; save(); closeModal(); renderNav(); renderPage();
         toast(`تم حفظ سركي ${group} — ${month}: ${L.length} موظف · قاعدة بيانات الموظفين: أُضيف ${nAdd} وحُدِّث ${nUpd}`, 8000);
       };
     };
@@ -3168,32 +3179,59 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   }
   // ---------- سركي الموظف (مفردات الراتب): نسخة للتوقيع / نسخة الموظف ----------
   function slipHTML(r, group, band) {
+    const SH = r.sheet ? sheetHeadsOf(group, r.month) : null;
+    if (SH) { const cfg = slipCfgOf(group, SH, r), pick = k => SH.map((h, c) => [h, r.sheet[c]]).filter(([h, v]) => cfg[h] === k);
+      const isNum = v => typeof v === 'number' || (v !== '' && v != null && isFinite(+v));
+      const adds = pick('a').filter(([h, v], i) => isNum(v) && (Math.abs(+v) >= 0.005 || /اساسي/.test(normAr(h)))).map(([h, v]) => [h, +v]);
+      const deds = pick('d').filter(([, v]) => isNum(v) && Math.abs(+v) >= 0.005).map(([h, v]) => [h, +v]);
+      const infos = pick('i').filter(([, v]) => v !== '' && v != null && v !== 0);
+      return slipBody(r, group, band, adds, deds, infos); }
     const st = staffOf(r.employee) || {}, items = Array.isArray(r.items) ? r.items : [], xa = sum(items.filter(x => x.k === 'a'), x => +x.v), xd = sum(items.filter(x => x.k === 'd'), x => +x.v);
     const adds = r.itemsFull ? [['الأساسي', +r.basic], ...items.filter(x => x.k === 'a').map(x => [x.n, +x.v])]
       : [['الأساسي', +r.basic], ['البدلات والحوافز', (+r.allowances || 0) - xa], ...items.filter(x => x.k === 'a').map(x => [x.n, +x.v]), ['الإضافي', +r.overtime]].filter(([, v], i) => i === 0 || Math.abs(v) >= 0.005);
     const deds = r.itemsFull ? items.filter(x => x.k === 'd').map(x => [x.n, +x.v])
       : [['الجزاءات والغياب', +r.penalties], ['التأمينات والاستقطاعات', (+r.deductions || 0) - xd], ...items.filter(x => x.k === 'd').map(x => [x.n, +x.v]), ['سلفة شهرية', +r.advance], ['قسط السلفة الطويلة', +r.loanInst]].filter(([, v]) => Math.abs(v) >= 0.005);
-    const n = Math.max(adds.length, deds.length, 1), loanLeft = sum(eff('longLoans').filter(l => l.employee === r.employee), loanRemain);
+    return slipBody(r, group, band, adds, deds, []);
+  }
+  function slipBody(r, group, band, adds, deds, infos) {
+    const st = staffOf(r.employee) || {}, n = Math.max(adds.length, deds.length, 1), loanLeft = sum(eff('longLoans').filter(l => l.employee === r.employee), loanRemain);
     return `<div class="slip"><div class="slip-head"><div><b>${esc(appName())}</b><small>${esc(group)}</small></div><div class="slip-title">مفردات الراتب الشهري<span>${esc(monthLabel(r.month, true))}</span></div><div class="slip-no">${esc(r.no || '')}</div></div>
-      <div class="slip-emp"><span>الاسم: <b>${esc(r.employee)}</b></span><span>الكود: <b>${esc(st.code || '—')}</b></span><span>الإدارة: <b>${esc(st.department || '—')}</b></span><span>الوظيفة: <b>${esc(st.job || '—')}</b></span></div>
+      <div class="slip-emp"><span>الاسم: <b>${esc(r.employee)}</b></span><span>الكود: <b>${esc(st.code || '—')}</b></span><span>الإدارة: <b>${esc(st.department || '—')}</b></span><span>الوظيفة: <b>${esc(st.job || '—')}</b></span>${infos.map(([h, v]) => `<span>${esc(h)}: <b>${esc(typeof v === 'number' ? num(v) : v)}</b></span>`).join('')}</div>
       <table class="slip-t"><thead><tr><th>الاستحقاقات</th><th>المبلغ</th><th>الاستقطاعات</th><th>المبلغ</th></tr></thead><tbody>
         ${Array.from({ length: n }, (_, i) => `<tr><td>${esc(adds[i]?.[0] || '')}</td><td class="num">${adds[i] ? num(adds[i][1]) : ''}</td><td>${esc(deds[i]?.[0] || '')}</td><td class="num">${deds[i] ? num(deds[i][1]) : ''}</td></tr>`).join('')}</tbody>
         <tfoot><tr><td>إجمالي الاستحقاقات</td><td class="num">${num(sum(adds, a => a[1]))}</td><td>إجمالي الاستقطاعات</td><td class="num">${num(sum(deds, a => a[1]))}</td></tr></tfoot></table>
       <div class="slip-foot"><div class="slip-net">صافي الراتب <b>${money(payNet(r))}</b></div>${loanLeft > 0.005 ? `<div class="slip-loan">رصيد السلفة الطويلة المتبقي: <b>${money(loanLeft)}</b></div>` : ''}
-        ${band === 'sign' ? `<div class="slip-sign"><span></span>توقيع الموظف — استلمت السركي</div>` : `<div class="slip-copy">نسخة الموظف</div>`}</div></div>`;
+        ${band === 'sign' ? `<div class="slip-sign"><b>استلام السركي</b><span></span>توقيع الموظف</div>` : `<div class="slip-copy">نسخة الموظف</div>`}</div></div>`;
   }
-  function sarkiSlipsDlg(group, month, list) {
-    const one = list.length === 1;
-    openInfo(one ? `سركي ${list[0].employee} — ${month}` : `سركي ${group} — ${month} (${list.length} موظف)`, `<div class="toolbar" style="margin-bottom:10px">
-        <label class="date-f">النموذج <select class="input" id="slMode"><option value="both">نسختان في صفحة A4 (للتوقيع + نسخة الموظف)</option><option value="sign">نسخة للتوقيع فقط</option><option value="copy">نسخة الموظف فقط</option></select></label>
-        <button type="button" class="btn primary" id="slPrint">${icons.print}طباعة ${one ? '' : 'الكل '}(PDF)</button></div>
+  function sarkiSlipsDlg(group, month, list, only) {
+    const SH = list.some(r => r.sheet) ? sheetHeadsOf(group, month) : null, PREV = 6;
+    openInfo(`سركي ${group} — ${month}`, `<div class="toolbar" style="margin-bottom:10px;flex-wrap:wrap">
+        <label class="date-f">الموظف <select class="input" id="slEmp"><option value="">كل الموظفين (${list.length})</option>${list.map(r => `<option value="${r.id}" ${r.id === only ? 'selected' : ''}>${esc(r.employee)}</option>`).join('')}</select></label>
+        <label class="date-f">النموذج <select class="input" id="slMode"><option value="both">نسختان — نسخة بتوقيع الموظف + نسخة الموظف</option><option value="sign">نسخة واحدة — بتوقيع الموظف (استلام السركي)</option></select></label>
+        <button type="button" class="btn primary" id="slPrint">${icons.print}طباعة / حفظ PDF</button>
+        ${SH && can('payroll', 'e') ? `<button type="button" class="btn ghost" id="slCfg">⚙ بنود السركي (من أعمدة الشيت)</button>` : ''}</div>
+      <div id="slCfgBox" hidden></div><div class="hint" id="slNote"></div>
       <div id="slPrev" class="slip-prev"></div>`);
+    const sel = () => { const id = $('#slEmp').value; return id ? list.filter(r => r.id === id) : list; };
     const mode = () => $('#slMode').value;
-    const pages = () => mode() === 'both' ? list.map(r => `<div class="slip-page">${slipHTML(r, group, 'sign')}<div class="slip-cut"></div>${slipHTML(r, group, 'copy')}</div>`).join('')
-      : Array.from({ length: Math.ceil(list.length / 2) }, (_, i) => `<div class="slip-page">${list.slice(i * 2, i * 2 + 2).map(r => slipHTML(r, group, mode())).join('<div class="slip-cut"></div>')}</div>`).join('');
-    const prev = () => { $('#slPrev').innerHTML = pages(); };
-    $('#slMode').onchange = prev; prev();
-    $('#slPrint').onclick = () => { const area = $('#printArea'); area.innerHTML = `<div class="slips-print">${pages()}</div>`; document.body.classList.add('printing');
+    const pages = L => mode() === 'both' ? L.map(r => `<div class="slip-page">${slipHTML(r, group, 'sign')}<div class="slip-cut"></div>${slipHTML(r, group, 'copy')}</div>`).join('')
+      : Array.from({ length: Math.ceil(L.length / 2) }, (_, i) => `<div class="slip-page">${L.slice(i * 2, i * 2 + 2).map(r => slipHTML(r, group, 'sign')).join('<div class="slip-cut"></div>')}</div>`).join('');
+    const prev = () => { const L = sel(); $('#slPrev').innerHTML = pages(L.slice(0, PREV));
+      $('#slNote').textContent = L.length > PREV ? `معاينة أول ${PREV} — الطباعة تشمل ${L.length} موظف (${mode() === 'both' ? L.length + ' صفحة' : Math.ceil(L.length / 2) + ' صفحة'})` : ''; };
+    $('#slMode').onchange = prev; $('#slEmp').onchange = prev; prev();
+    $('#slCfg')?.addEventListener('click', () => {
+      const box = $('#slCfgBox'); if (!box.hidden) { box.hidden = true; return; }
+      const cfg = { ...slipCfgOf(group, SH, list[0]) }, r0 = list.find(r => r.sheet);
+      box.innerHTML = `<div class="sk-map" style="display:block"><b>اختر بنود السركي من أعمدة شيت المرتبات</b> — لكل عمود: استحقاق أو استقطاع أو بيان يظهر في بيانات الموظف، أو لا يظهر. يُحفظ لكل شهور ${esc(group)}.
+        <div class="table-wrap" style="max-height:38vh"><table><thead><tr><th>#</th><th>عمود الشيت</th><th>مثال</th><th>في السركي</th></tr></thead><tbody>
+        ${SH.map((h, c) => h ? `<tr><td class="num">${c + 1}</td><td>${esc(h)}</td><td>${esc(String(r0?.sheet?.[c] ?? '').slice(0, 24))}</td><td><select class="input" data-slk="${esc(h)}">${SLIP_KINDS.map(([v, l]) => `<option value="${v}" ${(cfg[h] || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>` : '').join('')}</tbody></table></div>
+        <div class="toolbar" style="margin-top:8px"><button type="button" class="btn primary" id="slCfgSave">حفظ بنود السركي</button><button type="button" class="btn ghost" id="slCfgReset">الرجوع للبنود التلقائية</button></div></div>`;
+      box.hidden = false;
+      $$('[data-slk]', box).forEach(x => x.onchange = () => { cfg[x.dataset.slk] = x.value; db.settings.slipCols = { ...(db.settings.slipCols || {}), [group]: cfg }; prev(); });
+      $('#slCfgSave').onclick = () => { db.settings.slipCols = { ...(db.settings.slipCols || {}), [group]: cfg }; save({ settings: true }); box.hidden = true; prev(); toast('تم حفظ بنود السركي'); };
+      $('#slCfgReset').onclick = () => { const m = { ...(db.settings.slipCols || {}) }; delete m[group]; db.settings.slipCols = m; save({ settings: true }); box.hidden = true; prev(); };
+    });
+    $('#slPrint').onclick = () => { const area = $('#printArea'); area.innerHTML = `<div class="slips-print">${pages(sel())}</div>`; document.body.classList.add('printing');
       const done = () => { document.body.classList.remove('printing'); area.innerHTML = ''; window.removeEventListener('afterprint', done); };
       window.addEventListener('afterprint', done); setTimeout(() => { window.print(); setTimeout(done, 500); }, 50); };
   }
