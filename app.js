@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 21:23 · 3b69233';
+  const APP_VERSION = '03/12/2026 21:35 · 9caddcf';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -4523,7 +4523,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     const colIdx = Object.fromEntries(fields.map(c => [c.key, header.findIndex(h => names(c).includes(h))]));
     const missingCols = fields.filter(c => !c.optional && !['no', 'code'].includes(c.key) && colIdx[c.key] < 0 && !(def.defaults && c.key in (def.defaults() || {})));
     const keyIdx = def.key ? colIdx[def.key] : -1;
-    const seen = new Set();
+    const seen = new Set(); let nfPlan = null;
     planAccs = [];
     const whoIdx = ['party', 'supplier', 'customer', 'beneficiary', 'payee', 'name', 'worker', 'employee', 'account'].map(k => colIdx[k]).filter(i => i >= 0);
     const markIdx = header.indexOf(norm(TPL_MARK_COL));
@@ -4537,7 +4537,23 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         // ملف فيه «كود الموظف»: الموظف يُحدَّد بالكود (داخل فئة المرتبات) قبل الاسم — نفس توحيد السركي بالكود
         const byCode = colIdx.empCode >= 0 && colIdx.employee >= 0 ? (() => { const cd = AR_DIGITS(r[colIdx.empCode] ?? '').trim(), g = colIdx.group >= 0 ? String(r[colIdx.group] ?? '').trim() : '';
           return cd ? allStaff().find(x => String(x.code ?? '').trim() === cd && (!g || x.group === g)) : null; })() : null;
-        for (const c of fields) if (colIdx[c.key] >= 0) out.data[c.key] = convert(c, c.key === 'employee' && byCode ? byCode.name : r[colIdx[c.key]]);
+        // سلف طويلة لموظف غير موجود في البرنامج (لا بالكود ولا بالاسم): يُضاف تلقائياً بكود N00001… ومعناه «موظف غير موجود»
+        const nfName = t === 'longLoans' && colIdx.employee >= 0 && !byCode ? String(r[colIdx.employee] ?? '').replace(/\s+/g, ' ').trim() : '';
+        if (nfName && !allStaff().some(x => normAr(x.name) === normAr(nfName))) {
+          const N = nfPlan || (nfPlan = (() => { const used = new Set(allStaff().map(x => String(x.code ?? '').trim()));
+            if (colIdx.empCode >= 0) sheet.slice(1).forEach(x => { const c = AR_DIGITS(x[colIdx.empCode] ?? '').trim(); if (/^N\d{5}$/.test(c)) used.add(c); });
+            return { used, byName: new Map(), next: 1 }; })());
+          const fc = colIdx.empCode >= 0 ? AR_DIGITS(r[colIdx.empCode] ?? '').trim() : '', k = normAr(nfName);
+          let code = N.byName.get(k);
+          if (!code) { if (/^N\d{5}$/.test(fc) && ![...N.byName.values()].includes(fc) && !allStaff().some(x => String(x.code ?? '').trim() === fc)) code = fc;
+            else { while (N.used.has('N' + String(N.next).padStart(5, '0'))) N.next++; code = 'N' + String(N.next).padStart(5, '0'); N.used.add(code); }
+            N.byName.set(k, code); }
+          const g = colIdx.group >= 0 ? String(r[colIdx.group] ?? '').trim() : '';
+          out.newStaff = { name: nfName, code, group: Object.values(STAFF).includes(g) || payGroupOpts().some(o => (Array.isArray(o) ? o[0] : o) === g) ? g : STAFF.employees, oldCode: fc && fc !== code && !/^N\d{5}$/.test(fc) ? fc : '' };
+          out.msg = `موظف غير موجود — يُضاف بالكود ${code}`;
+        }
+        for (const c of fields) if (colIdx[c.key] >= 0) out.data[c.key] = c.key === 'employee' && out.newStaff ? nfName : convert(c, c.key === 'employee' && byCode ? byCode.name : r[colIdx[c.key]]);
+        if (out.newStaff && colIdx.group >= 0) out.data.group = out.newStaff.group;
         // المبلغ السالب في ملف القبض / الصرف / التحويل = نفس المبلغ موجباً (نوع السند يحدد الاتجاه)
         if (['receipts', 'payments', 'boxTransfers'].includes(t) && typeof out.data.amount === 'number' && out.data.amount < 0) out.data.amount = -out.data.amount;
         const keyVal = keyIdx >= 0 ? out.data[def.key] : '';
@@ -4618,6 +4634,9 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         const data = { ...r.data }; Object.keys(preset).forEach(k => { if (data[k] === '') delete data[k]; });
         if (t === 'accounts') { data.parent = data.parent || null; data.balance = +data.balance || 0; }
         // التحقق على نفس النسخة التي ستُحفظ (التحقق قد يكمّل حقولاً مثل نوع الفترة أو اسم المستفيد)
+        if (r.newStaff && !staffOf(r.newStaff.name)) { const ns = r.newStaff, tt = Object.keys(STAFF).find(k => STAFF[k] === ns.group) || 'employees';
+          db[tt].push({ id: genId(), code: ns.code, name: ns.name, ...(STAFF[tt] !== ns.group ? { payGroup: ns.group } : {}), costType: 'إدارية', status: 'موقوف', salary: 0, notFound: true, ...(ns.oldCode ? { oldCode: ns.oldCode } : {}) });
+          made.staff = (made.staff || 0) + 1; cache = {}; }
         const merged = { ...(cur || def.defaults?.() || {}), ...data };
         if (!cur) ['no', 'code'].forEach(k => { if ((modules[t]?.cols || []).some(c => c.key === k) && !merged[k]) merged[k] = autoNo(t, k); });
         const err = def.validate?.(merged, cur);
@@ -4630,7 +4649,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         cache = {};
       }
     } finally { importing = false; }
-    if (added || updated || made.cust.length || made.items.length || made.types.length || made.accs.length) save();
+    if (added || updated || made.staff || made.cust.length || made.items.length || made.types.length || made.accs.length) save();
     renderNav(); renderPage();
     return { added, updated, fails, made };
   }
@@ -4765,7 +4784,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       form.classList.add('info');
       $('#modalTitle').textContent = 'نتيجة الاستيراد';
       body.innerHTML = `<div class="summary imp-sum"><div><span>تمت الإضافة</span><b class="up">${res.added}</b></div><div><span>تم التحديث</span><b>${res.updated}</b></div>
-        <div><span>تم التخطي</span><b class="${res.fails.length ? 'down' : ''}">${res.fails.length}</b></div><div><span>الجدول</span><b>${esc(importDef(t).title)}</b></div></div>
+        <div><span>تم التخطي</span><b class="${res.fails.length ? 'down' : ''}">${res.fails.length}</b></div><div><span>الجدول</span><b>${esc(importDef(t).title)}</b></div>${res.made.staff ? `<div><span>موظفون غير موجودين أُضيفوا بكود N</span><b>${res.made.staff}</b></div>` : ''}</div>
         ${res.fails.length ? `<div class="table-wrap imp-prev"><table><thead><tr><th>الصف</th><th>اسم المستفيد</th><th>نوع الخطأ</th><th>السبب</th></tr></thead><tbody>${res.fails.map(f => `<tr class="bad"><td class="num">${f.line}</td><td>${esc(f.who || f.data?.party || f.data?.supplier || f.data?.customer || f.data?.name || '—')}</td><td><span class="pill red">${errKind(f.msg || '')}</span></td><td class="err-msg">${esc(f.msg)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="af-note">تم استيراد كل الصفوف بنجاح.</div>'}`;
       $('#saveBtn').textContent = 'حفظ'; $('#saveBtn').disabled = false;
       const mk = res.made || {}, extra = [mk.cust?.length ? `${mk.cust.length} عميل جديد` : '', mk.accs?.length ? `${mk.accs.length} حساب جديد في الدليل` : '', mk.items?.length ? `${mk.items.length} صنف جديد` : '', mk.types?.length ? `${mk.types.length} نوع صنف جديد` : '', autoParty.made?.length ? `${autoParty.made.length} مورد/عميل جديد في حسابه` : ''].filter(Boolean);
