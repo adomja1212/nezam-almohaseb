@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 23:16 · 64bbeb7';
+  const APP_VERSION = '03/12/2026 23:33 · eac63b6';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -506,13 +506,16 @@
   // حركات السلف الطويلة: رصيد افتتاحي / منصرف (سلفة) تزيد الرصيد، والوارد (سداد نقدي) يقلله مثل الأقساط
   const LOAN_KINDS = ['منصرف', 'رصيد افتتاحي', 'وارد'];
   const loanIn = l => l.kind === 'وارد';
-  const loanAlloc = emp => memo('la:' + emp, () => { let pool = sum(loanPay().filter(p => p.employee === emp), p => +p.loanInst || 0) + sum(eff('longLoans').filter(l => l.employee === emp && loanIn(l)), l => +l.amount || 0); const m = {};
+  // سطور سركي الموظف: بالاسم أو بكود الموظف في نفس الفئة (لو الاسم في الشيت مكتوب بشكل مختلف)
+  const loanPayOf = emp => memo('lpo:' + emp, () => { const ks = new Set(allStaff().filter(x => x.name === emp && x.code != null && String(x.code).trim()).map(x => (x.group || '') + '|' + String(x.code).trim()));
+    return loanPay().filter(p => p.employee === emp || ks.size && p.empCode != null && String(p.empCode).trim() && ks.has((p.group || staffOf(p.employee)?.group || '') + '|' + String(p.empCode).trim())); });
+  const loanAlloc = emp => memo('la:' + emp, () => { let pool = sum(loanPayOf(emp), p => +p.loanInst || 0) + sum(eff('longLoans').filter(l => l.employee === emp && loanIn(l)), l => +l.amount || 0); const m = {};
     eff('longLoans').filter(l => l.employee === emp && !loanIn(l)).sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(l => { const x = Math.min(+l.amount || 0, pool); m[l.id] = x; pool -= x; }); return m; });
   const loanPaidOf = l => loanIn(l) ? 0 : loanAlloc(l.employee)[l.id] || 0;
   const loanRemain = l => loanIn(l) ? 0 : (+l.amount || 0) - loanPaidOf(l);
   // رصيد السلف الطويلة للموظف في نهاية شهر سركي معيّن: (رصيد افتتاحي + منصرف حتى آخر الشهر) − (وارد حتى آخر الشهر) − (أقساط السركي حتى هذا الشهر)
   const loanBalAt = (emp, month) => { const end = month ? month + '-31' : '9999-12-31', L = eff('longLoans').filter(l => l.employee === emp && (!l.date || l.date <= end));
-    return Math.round((sum(L.filter(l => !loanIn(l)), l => +l.amount || 0) - sum(L.filter(loanIn), l => +l.amount || 0) - sum(loanPay().filter(p => p.employee === emp && (!month || p.month <= month)), p => +p.loanInst || 0)) * 100) / 100; };
+    return Math.round((sum(L.filter(l => !loanIn(l)), l => +l.amount || 0) - sum(L.filter(loanIn), l => +l.amount || 0) - sum(loanPayOf(emp).filter(p => !month || p.month <= month), p => +p.loanInst || 0)) * 100) / 100; };
   const loanInstOf = l => +l.inst || Math.round((+l.amount || 0) / Math.max(1, +l.count || 1) * 100) / 100;
   const loanDue = (emp, month) => sum(eff('longLoans').filter(l => l.employee === emp && !loanIn(l) && (!l.startMonth || !month || l.startMonth <= month) && loanRemain(l) > 0.005), l => Math.min(loanInstOf(l), loanRemain(l)));
   const workerCost = name => db.workers.find(w => w.name === name)?.costType || 'تشغيلية';
@@ -1538,9 +1541,9 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       // بيان بالأعلى: إجمالي الأرصدة الافتتاحية والصرف والرد والخصم من المرتبات والرصيد الحالي (لموظفي نتيجة البحث فقط عند البحث)
       summaryBar: (rows, narrowed) => { const emps = narrowed ? new Set(rows.map(r => r.employee)) : null, L = eff('longLoans').filter(l => !emps || emps.has(l.employee)),
           ob = sum(L.filter(l => l.kind === 'رصيد افتتاحي'), l => +l.amount || 0), out = sum(L.filter(l => !l.kind || l.kind === 'منصرف'), l => +l.amount || 0), inn = sum(L.filter(loanIn), l => +l.amount || 0),
-          ded = sum(loanPay().filter(p => +p.loanInst && (!emps || emps.has(p.employee))), p => +p.loanInst || 0);
+          PL = emps ? [...new Set([...emps].flatMap(e => loanPayOf(e)))] : loanPay(), ded = sum(PL.filter(p => +p.loanInst), p => +p.loanInst || 0);
         return `<div class="summary"><div><span>إجمالي الأرصدة الافتتاحية</span><b>${money(ob)}</b></div><div><span>إجمالي الصرف</span><b>${money(out)}</b></div><div><span>إجمالي الرد</span><b>${money(inn)}</b></div><div><span>إجمالي الخصم من المرتبات</span><b>${money(ded)}</b></div><div><span>الرصيد الحالي${emps ? ` (${emps.size} موظف)` : ''}</span><b>${money(ob + out - inn - ded)}</b></div></div>
-          <div class="af-note" style="margin:8px 14px 0"><b>الخصم من المرتبات حسب الشهر (من شيتات السركي):</b> ${(() => { const M = {}; loanPay().filter(p => +p.loanInst && (!emps || emps.has(p.employee))).forEach(p => { const x = M[p.month] ||= [0, 0, 0]; x[0] += +p.loanInst; x[1]++; if (p.appr?.status === 'pending') x[2]++; });
+          <div class="af-note" style="margin:8px 14px 0"><b>الخصم من المرتبات حسب الشهر (من شيتات السركي):</b> ${(() => { const M = {}; PL.filter(p => +p.loanInst).forEach(p => { const x = M[p.month] ||= [0, 0, 0]; x[0] += +p.loanInst; x[1]++; if (p.appr?.status === 'pending') x[2]++; });
             const ks = Object.keys(M).sort(); return ks.length ? ks.map(k => `${esc(k)}: <b>${money(M[k][0])}</b> (${M[k][1]} موظف${M[k][2] ? ' — بانتظار الموافقة' : ''})`).join(' &nbsp;·&nbsp; ') : 'لا يوجد'; })()}
             ${emps?.size === 1 ? loanEmpStmt([...emps][0]) : ''}
             ${(() => { const c = loanSheetCheck(); return c.diffs.length ? `<div style="margin-top:6px;color:#b42318"><b>${c.diffs.length}</b> سطر سركي خصم السلف الطويلة فيه مختلف عن شيت المرتبات (${[...new Set(c.diffs.map(([p]) => p.month))].sort().join('، ')}) — <button type="button" class="btn primary" id="loanSheetFix">تصحيح من الشيتات</button></div>` : ''; })()}</div>`; },
@@ -3082,18 +3085,19 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // مقارنة خصم السلف الطويلة في كل سطر سركي بقيمته في الشيت المحفوظ معه: [سطور مختلفة، شهور بدون عمود سلف طويلة]
   // كشف حساب السلف الطويلة لموظف واحد (بنفس شكل دفتر الحسابات): رصيد افتتاحي وصرف ورد وخصم كل شهر من السركي
   function loanEmpStmt(emp) {
-    const L = eff('longLoans').filter(l => l.employee === emp), pay = loanPay().filter(p => p.employee === emp && +p.loanInst);
+    const L = eff('longLoans').filter(l => l.employee === emp), pay = loanPayOf(emp).filter(p => +p.loanInst);
     const first = [...L.map(l => l.date), ...pay.map(p => p.month + '-01')].filter(Boolean).sort()[0] || '';
     const rows = [...L.map(l => l.kind === 'رصيد افتتاحي' ? { date: first, ref: l.no, desc: 'رصيد افتتاحي', a: +l.amount || 0 }
         : loanIn(l) ? { date: l.date, ref: l.no, desc: l.notes || `سداد نقدي${l.box ? ' في ' + l.box : ''}`, b: +l.amount || 0 }
         : { date: l.date, ref: l.no, desc: `سلفة ${l.count || 1} قسط × ${money(loanInstOf(l))}`, a: +l.amount || 0 }),
       ...pay.map(p => ({ date: p.month + '-28', ref: p.no || '', desc: `خصم من مرتب ${monthLabel(p.month, true)}${p.appr?.status === 'pending' ? ' (بانتظار الموافقة)' : ''}`, b: +p.loanInst }))];
     // الشهور المسجلة في السركي والموظف مش موجود فيها (مثلاً الشيت لسه ماتحفظش كامل)
-    const allM = [...new Set(loanPay().map(p => p.month).filter(Boolean))].sort(), hasM = new Set(loanPay().filter(p => p.employee === emp).map(p => p.month));
-    const miss = allM.filter(m => !hasM.has(m));
+    const allM = [...new Set(loanPay().map(p => p.month).filter(Boolean))].sort(), hasM = new Set(loanPayOf(emp).map(p => p.month));
+    const miss = allM.filter(m => !hasM.has(m)), zero = [...hasM].filter(m => !pay.some(p => p.month === m)).sort();
+    const dup = [...hasM].filter(m => pay.filter(p => p.month === m).length > 1).sort();
     return `<div style="margin-top:10px"><b>كشف حساب السلف الطويلة — ${esc(emp)}</b>
       ${statementHTML(0, rows, { inc: 'مدين (سلفة)', dec: 'دائن (سداد)' })}
-      <div class="sub" style="margin-top:6px">شهور السركي المسجلة: ${allM.length ? allM.map(m => esc(monthLabel(m, true))).join('، ') : 'لا يوجد'}${miss.length ? ` — <b style="color:#b42318">الموظف مش موجود في سركي: ${miss.map(m => esc(monthLabel(m, true))).join('، ')}</b>` : ''}</div></div>`;
+      <div class="sub" style="margin-top:6px">شهور السركي المسجلة: ${allM.length ? allM.map(m => esc(monthLabel(m, true))).join('، ') : 'لا يوجد'}${miss.length ? ` — <b style="color:#b42318">الموظف مش موجود في سركي: ${miss.map(m => esc(monthLabel(m, true))).join('، ')}</b>` : ''}${zero.length ? ` — <b style="color:#b54708">سطره في السركي بدون خصم سلفة طويلة: ${zero.map(m => esc(monthLabel(m, true))).join('، ')}</b>` : ''}${dup.length ? ` — <b style="color:#b42318">له أكثر من سطر خصم في: ${dup.map(m => esc(monthLabel(m, true))).join('، ')}</b>` : ''}</div></div>`;
   }
   function loanSheetCheck() { const diffs = [], noCol = new Set(), cols = {};
     db.payroll.forEach(p => { if (!p.sheet) return; const g = p.group || staffOf(p.employee)?.group || '', k = g + '|' + p.month;
@@ -3514,7 +3518,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
           ...(r.paid === 'مصروف' ? [{ date: d, ref, desc: `صرف راتب ${r.month} من ${r.box || ''}`, b: net, go: 'payroll' }] : [])]; });
       body = statementHTML(0, rows, { inc: 'مستحق له', dec: 'مصروف له', summary: [['الفئة', esc(grp(sel) || '—')], ['عدد الشهور', l.length], ['إجمالي المستحق', money(sum(l, payNet))], ['الرصيد غير المصروف', money(sum(l.filter(r => r.paid !== 'مصروف'), payNet))]] });
     } else {
-      const l = loans.filter(r => r.employee === sel), d = pay.filter(r => r.employee === sel && +r.loanInst);
+      const l = loans.filter(r => r.employee === sel), d = loanPayOf(sel).filter(r => (!LM || r.month <= LM) && +r.loanInst);
       const ob = sum(l.filter(r => r.kind === 'رصيد افتتاحي'), r => +r.amount || 0);
       const rows = [...l.filter(r => r.kind !== 'رصيد افتتاحي').map(r => loanIn(r) ? { date: r.date, ref: r.no, desc: r.notes || `وارد — سداد نقدي${r.box ? ' في ' + r.box : ''}`, b: +r.amount || 0, go: 'longLoans' }
           : { date: r.date, ref: r.no, desc: `منصرف — سلفة ${r.count || 1} قسط × ${money(loanInstOf(r))} تبدأ ${r.startMonth || ''}`, a: +r.amount || 0, go: 'longLoans' }),
