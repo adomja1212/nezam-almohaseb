@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 01:09 · e510774';
+  const APP_VERSION = '04/12/2026 01:12 · b3f9864';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3496,7 +3496,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         <div class="a5-kv a5-m"><span class="y">م</span><b>${esc(hd('m') || r.sheetRow || '')}</b></div>
         <div class="a5-title"><h2>${esc(appName())}${db.settings.address ? ` (${esc(db.settings.address)})` : ''}</h2><div>مفردات الراتب الشهري ( شهر ${esc(monthLabel(r.month, true))} )</div></div>
         <div class="a5-boxes"><div class="a5-kv"><span class="y">طريقة الصرف</span><b>${esc(payTxt)}</b></div><div class="a5-kv"><span class="y">رصيد السلف قبل الخصم</span><b>${num(loanBefore)}</b></div><div class="a5-kv"><span class="y">رصيد السلف بعد الخصم</span><b>${num(loanLeft)}</b></div></div></div>
-      <table class="a5-info"><tr><th>كود الموظف</th><td>${esc(hd('code') || r.empCode || st.code || '')}</td><th>إسم الموظف</th><td>${esc(r.employee)}</td><th>الوظيفة</th><td>${esc(hd('job') || st.job || '')}</td></tr>
+      <table class="a5-info"><colgroup><col class="h"><col class="c2"><col class="h"><col class="c4"><col class="h"><col class="c6"></colgroup><tr><th>كود الموظف</th><td>${esc(hd('code') || r.empCode || st.code || '')}</td><th>إسم الموظف</th><td>${esc(r.employee)}</td><th>الوظيفة</th><td>${esc(hd('job') || st.job || '')}</td></tr>
         <tr><th>القسم</th><td>${esc(hd('dept') || st.department || '')}</td><th>الموقع</th><td>${esc(hd('loc') || st.location || '')}</td><th>مركز التكلفة</th><td>${esc(hd('cc') || st.costCenter || st.site || '')}</td></tr>
         <tr><th>الموقف الاداري</th><td class="b">${esc(hd('state') || (st.status === 'موقوف' ? 'موقوف' : 'موجود'))}</td><th>شهر الراتب</th><td>${esc(monthLabel(r.month, true))}</td><th>القطاع</th><td>${esc(hd('sector') || st.sector || '')}</td></tr></table>
       <table class="a5-body"><colgroup><col class="l"><col class="v"><col class="l"><col class="v"><col class="l2"><col class="v2"><col class="l2"><col class="v2"></colgroup>
@@ -3504,6 +3504,19 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         <tbody>${Array.from({ length: rows }, (_, i) => `<tr>${['add', 'ded', 'eff1', 'eff2'].map(sec => { const [l, v] = L(sec, i); return `<td class="lb">${esc(l)}</td><td class="vl">${esc(v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table>
       <div class="a5-foot"><div class="a5-net"><div><span>صافي الراتب</span><b>${net.toFixed(2)}</b></div></div>
       <div class="a5-sign">${band === 'sign' ? `<div class="sg">توقيع الموظف / استلمت السركي<i></i></div>` : `<div class="cp">نسخة الموظف</div>`}</div></div></div>`;
+  }
+
+  // ضبط الخط داخل السركي: أي خانة النص فيها أعرض منها يصغر خطها لحد ما يظهر كامل، ولو لسه أطول ينزل على سطرين
+  function fitSlips(root) {
+    if (!root) return;
+    root.querySelectorAll('.a5-info th, .a5-info td, .a5-kv span, .a5-kv b, .a5-body td, .a5-title h2').forEach(el => {
+      el.style.fontSize = ''; el.style.whiteSpace = ''; el.style.lineHeight = '';
+      const W = el.clientWidth, SW = el.scrollWidth; if (!W || SW <= W + 1) return;
+      const base = parseFloat(getComputedStyle(el).fontSize) || 12, min = base * .62;
+      let fs = Math.max(min, base * W / SW * .96); el.style.fontSize = fs + 'px';
+      for (let k = 0; k < 6 && el.scrollWidth > el.clientWidth + 1 && fs > min; k++) { fs = Math.max(min, fs - .5); el.style.fontSize = fs + 'px'; }
+      if (el.scrollWidth > el.clientWidth + 1) { el.style.whiteSpace = 'normal'; el.style.lineHeight = '1.1'; }
+    });
   }
 
   // مكتبات PDF (تُحمَّل عند أول استخدام)
@@ -3558,7 +3571,10 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         : L.map(r => `<div class="slip-page a5p">${slipHTML(r, group, 'sign')}</div>`).join(''))
       : mode() === 'both' ? L.map(r => `<div class="slip-page">${slipHTML(r, group, 'sign')}<div class="slip-cut"></div>${slipHTML(r, group, 'copy')}</div>`).join('')
       : Array.from({ length: Math.ceil(L.length / 2) }, (_, i) => `<div class="slip-page">${L.slice(i * 2, i * 2 + 2).map(r => slipHTML(r, group, 'sign')).join('<div class="slip-cut"></div>')}</div>`).join('');
-    const prev = () => { const L = sel(); $('#slPrev').innerHTML = pages(L.slice(0, PREV));
+    const prev = () => { const L = sel(), pv = $('#slPrev'); pv.innerHTML = pages(L.slice(0, PREV));
+      // المعاينة تتصغر على قد عرض الشاشة (الموبايل) عشان السركي يبان كله من غير ما يتقص
+      const z = Math.min(.72, Math.max(.3, (pv.clientWidth - 26) / 794)); $$('.slip-page.a4, .slip-page.a5p', pv).forEach(x => x.style.zoom = z);
+      fitSlips(pv);
       $('#slNote').textContent = L.length > PREV ? `معاينة أول ${PREV} — الطباعة تشمل ${L.length} موظف (${mode() === 'both' ? L.length + ' صفحة' : Math.ceil(L.length / 2) + ' صفحة'})` : ''; };
     $('#slMode').onchange = prev; $('#slEmp').onchange = prev; prev();
     $('#slCfg')?.addEventListener('click', () => {
@@ -3593,7 +3609,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         for (let pi = 0; pi < parts; pi++) {
           const chunk = L.slice(pi * PER, pi * PER + PER), pdf = new window.jspdf.jsPDF({ orientation: both ? 'p' : 'l', unit: 'mm', format: both ? 'a4' : 'a5', compress: true });
           for (let i = 0; i < chunk.length; i += BATCH) {
-            d.body.innerHTML = chunk.slice(i, i + BATCH).map(page).join('');
+            d.body.innerHTML = chunk.slice(i, i + BATCH).map(page).join(''); fitSlips(d.body);
             const els = [...d.body.children], cv = await window.html2canvas(d.body, { scale: SC, backgroundColor: '#fff', logging: false, windowWidth: d.body.scrollWidth });
             const k = cv.width / d.body.offsetWidth;
             els.forEach((el, j) => { const c = document.createElement('canvas'); c.width = Math.round(el.offsetWidth * k); c.height = Math.round(el.offsetHeight * k);
@@ -3614,7 +3630,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       $('#slipPageSize')?.remove();
       const ps = document.createElement('style'); ps.id = 'slipPageSize'; ps.textContent = SH ? `@page { size: ${mode() === 'both' ? 'A4 portrait' : 'A5 landscape'}; margin: 5mm; }` : ''; document.head.appendChild(ps);
       const done = () => { document.body.classList.remove('printing'); area.innerHTML = ''; ps.remove(); window.removeEventListener('afterprint', done); };
-      window.addEventListener('afterprint', done); setTimeout(() => { window.print(); printLater(done); }, 50); };
+      window.addEventListener('afterprint', done); setTimeout(() => { fitSlips(area); window.print(); printLater(done); }, 50); };
   }
 
   // ---------- دفتر سركي المرتبات / دفتر السلف الطويلة: كشف حساب لكل موظف ----------
