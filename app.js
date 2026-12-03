@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 20:40 · 51aac4b';
+  const APP_VERSION = '03/12/2026 20:52 · 5484357';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -1489,6 +1489,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       C('date', 'التاريخ', { ...D, aka: ['تاريخ الصرف', 'تاريخ الحركة'] }),
       C('kind', 'نوع الحركة', { input: 'select', options: () => LOAN_KINDS, render: pill, optional: true, aka: ['النوع', 'الحركة'] }),
       C('group', 'فئة المرتبات', { render: plain, input: 'select', optional: true, options: () => payGroupOpts() }),
+      C('empCode', 'كود الموظف', { optional: true, formOnly: true, when: () => false, aka: ['الكود', 'كود العامل'] }),
       C('employee', 'الموظف / العامل', { input: 'select', dep: ['group'], aka: ['الموظف', 'الاسم', 'اسم الموظف', 'اسم العامل'], options: v => allStaff().filter(x => !v?.group || x.group === v.group).map(x => [x.name, `${x.name} — ${pageInfo(x._t).title}`]) }),
       C('amount', 'المبلغ', { ...M, total: true, optional: true, aka: ['مبلغ السلفة', 'القيمة'] }),
       C('obAmt', 'رصيد افتتاحي', { ...M, optional: true, formOnly: true, when: () => false, aka: ['الرصيد الافتتاحي', 'رصيد أول المدة', 'أول المدة'] }),
@@ -1509,7 +1510,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         const cols = [['رصيد افتتاحي', d.obAmt], ['منصرف', d.outAmt], ['وارد', d.inAmt]].filter(([, v]) => Math.abs(parseFloat(v) || 0) > 0);
         if (cols.length > 1) return 'في نفس السطر أكثر من مبلغ (رصيد افتتاحي / منصرف / وارد) — اجعل كل حركة في سطر';
         if (cols.length) { d.kind = cols[0][0]; d.amount = Math.abs(parseFloat(cols[0][1])); }
-        delete d.obAmt; delete d.outAmt; delete d.inAmt;
+        delete d.obAmt; delete d.outAmt; delete d.inAmt; delete d.empCode;
         const k = String(d.kind || '').trim(); d.kind = /افتتاح|أول المدة|اول المدة/.test(k) ? 'رصيد افتتاحي' : /وارد|سداد|تحصيل/.test(k) ? 'وارد' : 'منصرف';
         d.amount = Math.abs(+d.amount || 0);
         if (!(d.amount > 0)) return 'المبلغ يجب أن يكون أكبر من صفر';
@@ -4523,7 +4524,10 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       const isBlank = x => x == null || x instanceof Date || /^\(?(blank|فارغ)\)?$|^[-–—]$|^$/i.test(String(x).trim());
       const out = { line: i + 2, data: {}, status: 'new', msg: '', who: String(whoIdx.map(j => r[j]).find(x => !isBlank(x)) ?? '').trim() };
       try {
-        for (const c of fields) if (colIdx[c.key] >= 0) out.data[c.key] = convert(c, r[colIdx[c.key]]);
+        // ملف فيه «كود الموظف»: الموظف يُحدَّد بالكود (داخل فئة المرتبات) قبل الاسم — نفس توحيد السركي بالكود
+        const byCode = colIdx.empCode >= 0 && colIdx.employee >= 0 ? (() => { const cd = AR_DIGITS(r[colIdx.empCode] ?? '').trim(), g = colIdx.group >= 0 ? String(r[colIdx.group] ?? '').trim() : '';
+          return cd ? allStaff().find(x => String(x.code ?? '').trim() === cd && (!g || x.group === g)) : null; })() : null;
+        for (const c of fields) if (colIdx[c.key] >= 0) out.data[c.key] = convert(c, c.key === 'employee' && byCode ? byCode.name : r[colIdx[c.key]]);
         // المبلغ السالب في ملف القبض / الصرف / التحويل = نفس المبلغ موجباً (نوع السند يحدد الاتجاه)
         if (['receipts', 'payments', 'boxTransfers'].includes(t) && typeof out.data.amount === 'number' && out.data.amount < 0) out.data.amount = -out.data.amount;
         const keyVal = keyIdx >= 0 ? out.data[def.key] : '';
