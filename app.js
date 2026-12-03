@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 00:42 · 4f57b39';
+  const APP_VERSION = '04/12/2026 00:48 · 277dcba';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3306,6 +3306,11 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       const prev = mc.slice(0, j).filter(p => /^[ad]:/.test(roles[p])).slice(-8).map(colV);
       for (let a = 0; a < prev.length; a++) { let acc = prev[a]; for (let b = a + 1; b < prev.length; b++) { acc = acc.map((x, i) => x + prev[b][i]); if (same(acc, v)) { roles[c] = ''; return; } } } });
     best.hs.forEach((h, c) => { if (h && h in saved) roles[c] = saved[h]; });
+    // «م» / المسلسل (يتغير كل شهر) لا يكون أبداً كود الموظف ولا بنداً — حتى لو ربط قديم محفوظ قال غير كده
+    best.hs.forEach((h, c) => { if (skSkip(h)) roles[c] = ''; });
+    // كود الموظف = عمود «كود الموظف» فقط (لو موجود)، وأي عمود تاني مربوط ككود يتلغى
+    const kc = best.hs.findIndex(h => /كود/.test(h));
+    if (kc >= 0) { Object.keys(roles).forEach(c => { if (roles[c] === 'i:code' && +c !== kc) roles[c] = ''; }); roles[kc] = 'i:code'; }
     // عمود السلف الطويلة (قيمة مالية) يُقرأ دائماً كقسط السلفة الطويلة حتى لو ربط قديم محفوظ غيّره
     best.hs.forEach((h, c) => { const z = h.replace(/\s+/g, ''); if (/(سلف|قرض).*طويل|طويل.*(سلف|قرض)/.test(z) && !/رصيد|متبقي|باقي|عدد|اجمالي|مده/.test(z) && best.rows.some(r => +numOf(r[c]))) roles[c] = 'd:loanInst'; });
     return skApply({ ...best, roles, numOf });
