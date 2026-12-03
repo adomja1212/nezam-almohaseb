@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '03/12/2026 19:48 · 2c19c48';
+  const APP_VERSION = '03/12/2026 20:12 · eda649b';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -3272,6 +3272,13 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       <div class="a5-sign">${band === 'sign' ? `<div class="sg"><i></i>توقيع الموظف<br>استلمت السركي</div>` : `<div class="cp">نسخة الموظف</div>`}</div></div>`;
   }
 
+  // مكتبات PDF (تُحمَّل عند أول استخدام)
+  let slipPdfP;
+  function slipPdfLibs() {
+    const ld = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('تعذّر تحميل مكتبة PDF — تأكد من الاتصال بالإنترنت')); document.head.appendChild(s); });
+    return slipPdfP ||= Promise.all([window.html2canvas ? 0 : ld('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'),
+      window.jspdf ? 0 : ld('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')]).catch(e => { slipPdfP = null; throw e; });
+  }
   function slipHTML(r, group, band) {
     const SH = r.sheet ? sheetHeadsOf(group, r.month) : null;
     if (SH) return slipA5(r, group, band, SH);
@@ -3300,10 +3307,14 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   }
   function sarkiSlipsDlg(group, month, list, only) {
     const SH = list.some(r => r.sheet) ? sheetHeadsOf(group, month) : null, PREV = 6;
+    // الترتيب بسريال أول عمود «م» في الشيت
+    const mC = SH ? (slipTplMap(group, SH)['head:m'] || [])[0] : undefined, serOf = r => { const v = mC != null ? r.sheet?.[mC] : ''; return v !== '' && v != null && isFinite(+v) ? +v : r.sheetRow || 1e9; };
+    list = [...list].sort((a, b) => serOf(a) - serOf(b));
     openInfo(`سركي ${group} — ${month}`, `<div class="toolbar" style="margin-bottom:10px;flex-wrap:wrap">
-        <label class="date-f">الموظف <select class="input" id="slEmp"><option value="">كل الموظفين (${list.length})</option>${list.map(r => `<option value="${r.id}" ${r.id === only ? 'selected' : ''}>${esc(r.employee)}</option>`).join('')}</select></label>
+        <label class="date-f">الموظف <select class="input" id="slEmp"><option value="">كل الموظفين (${list.length})</option>${list.map(r => `<option value="${r.id}" ${r.id === only ? 'selected' : ''}>${serOf(r) < 1e9 ? serOf(r) + ' — ' : ''}${esc(r.employee)}${r.empCode ? ` (${esc(r.empCode)})` : ''}</option>`).join('')}</select></label>
         <label class="date-f">النموذج <select class="input" id="slMode"><option value="both">نسختان (A4 = 2 × A5) — نسخة بتوقيع الموظف + نسخة الموظف</option><option value="sign">نسخة واحدة A5 — بتوقيع الموظف (استلمت السركي)</option></select></label>
-        <button type="button" class="btn primary" id="slPrint">${icons.print}طباعة / حفظ PDF</button>
+        <button type="button" class="btn primary" id="slPrint">${icons.print}طباعة</button>
+        ${SH ? `<button type="button" class="btn primary" id="slPdf">⬇ حفظ PDF</button>` : ''}
         ${SH && can('payroll', 'e') ? `<button type="button" class="btn ghost" id="slCfg">🔗 ربط بنود السركي بأعمدة الشيت</button>` : ''}</div>
       <div id="slCfgBox" hidden></div><div class="hint" id="slNote"></div>
       <div id="slPrev" class="slip-prev"></div>`);
@@ -3331,11 +3342,45 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       $('#slCfgSave').onclick = () => { apply(); save({ settings: true }); box.hidden = true; prev(); toast('تم حفظ ربط بنود السركي'); };
       $('#slCfgReset').onclick = () => { const m = { ...(db.settings.slipTpl || {}) }; delete m[group]; db.settings.slipTpl = m; save({ settings: true }); box.hidden = true; prev(); };
     });
+    $('#slPdf')?.addEventListener('click', async e => {
+      const btn = e.currentTarget, L = sel(), both = mode() === 'both', PER = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 50 : 100, note = $('#slNote');
+      btn.disabled = true;
+      try {
+        note.textContent = 'جارِ تجهيز ملف PDF…'; await slipPdfLibs();
+        // صفحة مستقلة (iframe) فيها السركي فقط — أسرع بكثير من تصوير صفحة البرنامج كلها
+        const fr = document.createElement('iframe'); fr.className = 'slip-pdf-host'; document.body.appendChild(fr);
+        let css = '', links = '';
+        [...document.styleSheets].forEach(sh => { try { css += [...sh.cssRules].map(x => x.cssText).join('\n'); } catch { if (sh.href) links += `<link rel="stylesheet" href="${sh.href}">`; } });
+        const d = fr.contentDocument; d.open(); d.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">${links}<style>${css}</style></head><body style="margin:0;background:#fff;width:210mm"></body></html>`); d.close();
+        await new Promise(res => setTimeout(res, 300)); try { await d.fonts.ready; } catch { }
+        const page = r => both ? `<div class="slip-page a4">${slipHTML(r, group, 'sign')}<div class="a5-cut"></div>${slipHTML(r, group, 'copy')}</div>` : `<div class="slip-page a5p">${slipHTML(r, group, 'sign')}</div>`;
+        const BATCH = both ? 2 : 4, SC = 1.6, W = 210, H = both ? 297 : 148;
+        const parts = Math.ceil(L.length / PER);
+        for (let pi = 0; pi < parts; pi++) {
+          const chunk = L.slice(pi * PER, pi * PER + PER), pdf = new window.jspdf.jsPDF({ orientation: both ? 'p' : 'l', unit: 'mm', format: both ? 'a4' : 'a5', compress: true });
+          for (let i = 0; i < chunk.length; i += BATCH) {
+            d.body.innerHTML = chunk.slice(i, i + BATCH).map(page).join('');
+            const els = [...d.body.children], cv = await window.html2canvas(d.body, { scale: SC, backgroundColor: '#fff', logging: false, windowWidth: d.body.scrollWidth });
+            const k = cv.width / d.body.offsetWidth;
+            els.forEach((el, j) => { const c = document.createElement('canvas'); c.width = Math.round(el.offsetWidth * k); c.height = Math.round(el.offsetHeight * k);
+              c.getContext('2d').drawImage(cv, 0, Math.round(el.offsetTop * k), c.width, c.height, 0, 0, c.width, c.height);
+              if (i + j) pdf.addPage(); pdf.addImage(c.toDataURL('image/jpeg', .8), 'JPEG', 0, 0, W, H, undefined, 'FAST'); });
+            note.textContent = `جارِ إنشاء PDF… ${Math.min(pi * PER + i + BATCH, L.length)} / ${L.length}`; await new Promise(res => setTimeout(res, 0));
+          }
+          const a = serOf(chunk[0]), b = serOf(chunk[chunk.length - 1]);
+          const name = L.length === 1 ? `سركي ${chunk[0].employee} ${month}.pdf` : `سركي ${group} ${month}${parts > 1 ? ` جزء ${pi + 1} (م ${a < 1e9 ? a : ''}-${b < 1e9 ? b : ''})` : ''}.pdf`;
+          await saveFile(name, pdf.output('blob'), 'application/pdf');
+        }
+        fr.remove(); note.textContent = parts > 1 ? `تم حفظ ${parts} ملفات PDF (كل ملف ${PER} موظف)` : 'تم حفظ ملف PDF';
+      } catch (err) { note.textContent = 'تعذّر إنشاء PDF: ' + (err?.message || err); $('.slip-pdf-host')?.remove(); }
+      btn.disabled = false;
+    });
     $('#slPrint').onclick = () => { const area = $('#printArea'); area.innerHTML = `<div class="slips-print">${pages(sel())}</div>`; document.body.classList.add('printing');
       // مقاس الورق: نسخة واحدة A5 أفقي، ونسختان A4 رأسي (نصفين A5)
       const ps = document.createElement('style'); ps.id = 'slipPageSize'; ps.textContent = SH ? `@page { size: ${mode() === 'both' ? 'A4 portrait' : 'A5 landscape'}; margin: 0; }` : ''; document.head.appendChild(ps);
+      $('#slipPageSize')?.remove();
       const done = () => { document.body.classList.remove('printing'); area.innerHTML = ''; ps.remove(); window.removeEventListener('afterprint', done); };
-      window.addEventListener('afterprint', done); setTimeout(() => { window.print(); setTimeout(done, 500); }, 50); };
+      window.addEventListener('afterprint', done); setTimeout(() => { window.print(); printLater(done); }, 50); };
   }
 
   // ---------- دفتر سركي المرتبات / دفتر السلف الطويلة: كشف حساب لكل موظف ----------
@@ -3699,6 +3744,8 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // حفظ الملفات: داخل claude.ai عبر خدمة الحفظ في المنصة (تطلب تأكيد المستخدم)، وخارجها بالطريقة العادية للمتصفح
   let dlApi;
   const dlReady = (async () => { try { dlApi = window.claude?.use ? await window.claude.use('downloads') : null; } catch { dlApi = null; } })();
+  // في الموبايل window.print() لا تنتظر — تفريغ منطقة الطباعة فوراً يجعل المعاينة فارغة؛ نفرغها عند أول لمسة بعد الرجوع للبرنامج
+  function printLater(done) { setTimeout(() => document.addEventListener('pointerdown', done, { once: true }), 1500); }
   async function saveFile(filename, data, type) {
     await dlReady;
     if (dlApi) {
@@ -4976,7 +5023,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     document.body.classList.add('printing');
     const done = () => { document.body.classList.remove('printing'); area.innerHTML = ''; window.removeEventListener('afterprint', done); };
     window.addEventListener('afterprint', done);
-    setTimeout(() => { window.print(); setTimeout(done, 500); }, 50);
+    setTimeout(() => { window.print(); printLater(done); }, 50);
   }
 
   // =====================================================================
@@ -5606,7 +5653,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
         <div class="doc-foot">طُبع بواسطة ${esc(curUser()?.name || '')} — ${new Date().toLocaleString((window.UI_LOCALE || 'ar-EG'))}</div></div>`;
       document.body.classList.add('printing');
       const done = () => { document.body.classList.remove('printing'); area.innerHTML = ''; window.removeEventListener('afterprint', done); };
-      window.addEventListener('afterprint', done); setTimeout(() => { window.print(); setTimeout(done, 500); }, 50);
+      window.addEventListener('afterprint', done); setTimeout(() => { window.print(); printLater(done); }, 50);
     };
   }
 
@@ -5628,7 +5675,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       <div class="doc-foot">طُبع بواسطة ${esc(curUser()?.name || '')} — ${new Date().toLocaleString(window.UI_LOCALE || 'ar-EG')}</div></div>`;
     document.body.classList.add('printing');
     const done = () => { document.body.classList.remove('printing'); area.innerHTML = ''; window.removeEventListener('afterprint', done); };
-    window.addEventListener('afterprint', done); setTimeout(() => { window.print(); setTimeout(done, 500); }, 50);
+    window.addEventListener('afterprint', done); setTimeout(() => { window.print(); printLater(done); }, 50);
   }
   document.addEventListener('click', e => { if (e.target.closest('[data-print-page]')) { e.preventDefault(); printPage(); } });
 
