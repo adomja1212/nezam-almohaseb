@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 14:35 · 664f813';
+  const APP_VERSION = '04/12/2026 15:21 · a5c6d28';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -450,8 +450,12 @@
   const acc = code => db.accounts.find(a => a.code === code);
   const accLabel = a => `${a.code} - ${a.name}`;
   const codeSort = (a, b) => a.code.localeCompare(b.code, 'en', { numeric: true });
-  const childrenOf = code => db.accounts.filter(a => a.parent === code).sort(codeSort);
-  const hasChildren = code => db.accounts.some(a => a.parent === code);
+  // الحساب الرئيسي ممكن يكون متخزن رقم أو بمسافة (من Supabase / Excel) — المقارنة كنص
+  const parOf = a => String(a.parent ?? '').trim();
+  const childrenOf = code => { code = String(code ?? '').trim(); return db.accounts.filter(a => parOf(a) === code).sort(codeSort); };
+  const hasChildren = code => { code = String(code ?? '').trim(); return db.accounts.some(a => parOf(a) === code); };
+  // حسابات تصنيفات العملاء / الموردين: الحسابات تحت الحساب الرئيسي مباشرة + أي حساب فرعي نهائي تحته بالكود (مستوى أعمق)
+  const catKids = root => { const m = new Map(childrenOf(root).map(a => [a.code, a])); db.accounts.forEach(a => { const c = String(a.code ?? ''); if (c !== root && c.startsWith(root) && !m.has(c) && !hasChildren(c)) m.set(c, a); }); return [...m.values()].sort(codeSort); };
   const leafAccounts = () => db.accounts.filter(a => !hasChildren(a.code)).sort(codeSort);
   // الحسابات التي يرحّل عليها النظام تلقائياً
   const SYS = { cash: '121', banks: '122', customers: '123', inventory: '124', empAdvances: '1281', otherDebit: '128', drawings: '214', suppliers: '231',
@@ -466,10 +470,10 @@
     return code[0] === '1' || code[0] === '3';
   });
   const isTreasury = code => code.startsWith(SYS.cash) || code.startsWith(SYS.banks);
-  const catAcc = (parent, cat) => childrenOf(parent).find(a => a.name === cat)?.code || parent;
+  const catAcc = (parent, cat) => catKids(parent).find(a => a.name === cat)?.code || parent;
   const custAcc = name => catAcc(SYS.customers, db.customers.find(c => c.name === name)?.category);
   // حسابات العملاء (فئات تحت 123) وعملاء كل حساب
-  const custAccOpts = () => childrenOf(SYS.customers).map(a => [a.code, accLabel(a)]);
+  const custAccOpts = () => catKids(SYS.customers).map(a => [a.code, accLabel(a)]);
   // نفس الاسم قد يتكرر في أكثر من حساب رئيسي (مثلاً مورد سيارات ومورد عمالة): الحساب يُؤخذ من تصنيف السجل نفسه
   const recAcc = (root, r) => catAcc(root, r?.category);
   const custOfAcc = code => [...new Set(db.customers.filter(c => !code || recAcc(SYS.customers, c) === code).map(c => c.name))];
@@ -538,9 +542,9 @@
   // أنواع السلف = حسابات "سلف ..." تحت الأرصدة المدينة الأخرى
   const advCats = () => childrenOf(SYS.otherDebit).filter(a => a.name.startsWith('سلف')).map(a => a.name);
   const advAcc = t => childrenOf(SYS.otherDebit).find(a => a.name === t)?.code || SYS.empAdvances;
-  const custCats = () => childrenOf(SYS.customers).map(a => a.name);
+  const custCats = () => catKids(SYS.customers).map(a => a.name);
   // خيارات "الحساب الرئيسي": حسابات المستوى الرابع تحت الحساب الأب، تُعرض بالكود والاسم
-  const mainAccOpts = root => () => childrenOf(root).map(a => [a.name, accLabel(a)]);
+  const mainAccOpts = root => () => catKids(root).map(a => [a.name, accLabel(a)]);
   // فئات المرتبات المستحقة (حسابات المستوى الرابع تحت المرتبات المستحقة) — القيمة اسم الفئة بدون "المستحقة"
   const payGroupOpts = () => childrenOf(SYS.accruedSal).filter(a => /مرتبات/.test(a.name)).map(a => [a.name.replace(SUFFIX, ''), accLabel(a)]);
   // كل الحسابات الفرعية (النهائية) تحت حساب في الدليل
@@ -553,7 +557,7 @@
     const months = (+to.slice(0, 4) - +r.buyDate.slice(0, 4)) * 12 + (+to.slice(5, 7) - +r.buyDate.slice(5, 7));
     return Math.min(base, Math.max(0, months) * base / (life * 12));
   };
-  const suppCats = () => childrenOf(SYS.suppliers).map(a => a.name);
+  const suppCats = () => catKids(SYS.suppliers).map(a => a.name);
   const nature = code => isDebitNature(code) ? 'مدين' : 'دائن';
   const accType = code => ({ 1: 'أصول', 2: code[1] === '1' ? 'حقوق ملكية' : 'خصوم', 3: 'مصروفات', 4: 'إيرادات' }[code[0]] || '');
   const depth = a => { let d = 0, p = a.parent; while (p) { d++; p = acc(p)?.parent; } return d; };
@@ -1092,7 +1096,7 @@
       load: r => r.opening && !+r.openDr && !+r.openCr ? { openDr: +r.opening > 0 ? +r.opening : 0, openCr: +r.opening < 0 ? -r.opening : 0 } : {},
       validate: d => openPair(d) },
     suppliers: { title: 'الموردون', sub: 'كل تصنيف له حساب مستقل في شجرة الحسابات تحت حـ/ الموردين — نفس الاسم يمكن تسجيله في أكثر من حساب رئيسي', single: 'مورد', key: 'name', keyScope: 'category', filter: 'category', cols: [
-      C('code', 'الكود', CODE), C('name', 'اسم المورد', { full: true }), C('phone', 'الهاتف', { input: 'tel' }), C('city', 'المدينة'),
+      C('code', 'الكود', CODE), C('name', 'اسم المورد', { full: true, aka: ['اسم المستفيد', 'المستفيد', 'المورد', 'الاسم'] }), C('phone', 'الهاتف', { input: 'tel' }), C('city', 'المدينة'),
       C('category', 'الحساب الرئيسي', { render: plain, input: 'select', options: mainAccOpts(SYS.suppliers), aka: ['التصنيف'] }),
 C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الاعتماد)', { ...M, optional: true, formOnly: true, aka: ['رصيد أول المدة — مدين'] }),
       C('openCr', 'رصيد أول المدة — دائن (يُرحّل بعد الاعتماد)', { ...M, optional: true, formOnly: true, aka: ['رصيد أول المدة', 'رصيد أول المدة — دائن'] }),
@@ -1617,7 +1621,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     supplierPayReqs: { title: 'طلبات دفع الموردين', prefix: 'SPR-', sub: 'طلب سداد لمورد (كامل الرصيد أو فاتورة محددة) — بعد الاعتماد يتحول إلى سند صرف', single: 'طلب دفع مورد', key: 'no', filter: 'status', cols: [
       C('no', 'رقم الطلب', CODE), C('date', 'التاريخ', D),
       C('box', 'يُصرف من (الخزينة الرئيسية / البنوك)', { input: 'select', options: payBoxOpts }),
-      C('sacc', 'الحساب الرئيسي', { input: 'select', optional: true, allowEmpty: '— كل حسابات الموردين —', options: () => childrenOf(SYS.suppliers).map(accLabel), formOnly: true }),
+      C('sacc', 'الحساب الرئيسي', { input: 'select', optional: true, allowEmpty: '— كل حسابات الموردين —', options: () => catKids(SYS.suppliers).map(accLabel), formOnly: true }),
       C('supplier', 'المورد', { input: 'select', dep: ['sacc'], options: v => [...new Set(db.suppliers.filter(x => !v?.sacc || recAcc(SYS.suppliers, x) === accCode(v.sacc)).map(x => x.name))], full: true }),
       C('due', 'المستحق للمورد', computed(r => suppBal(r.supplier))),
       C('invoice', 'سداد فاتورة', { input: 'select', optional: true, allowEmpty: '— بدون —', dep: ['supplier'], options: v => db.purchaseInvoices.filter(i => !v?.supplier || i.supplier === v.supplier).map(i => [i.no, `${i.no} — ${i.supplier}`]) }),
@@ -4736,7 +4740,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // والصنف الجديد يُكوَّد في أصناف المبيعات الخاصة بنوع المبيعات، والنوع الجديد يُضاف لأنواع الصنف
   function salesAutoCreate(d, made) {
     const name = String(d.customer || '').trim();
-    const ca0 = childrenOf(SYS.customers).find(x => x.code === d.account);
+    const ca0 = catKids(SYS.customers).find(x => x.code === d.account);
     if (name && (ca0 ? !db.customers.some(c => c.name === name && c.category === ca0.name) : !isCustomer(name))) {
       const ca = ca0;
       if (ca) { db.customers.push({ id: genId(), code: nextNo(db.customers, 'code') || 'C-001', name, category: ca.name, phone: '', city: '', limit: 0 }); made.cust.push(name); cache = {}; }
@@ -4860,7 +4864,9 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       if (!hit) { const made = planAccount(v, opts); if (made) return made;
         // الاسم موجود في الدليل لكنه غير مقبول هنا: نوضح السبب بدل "غير موجود"
         const ex = db.accounts.find(a => normAr(a.name) === normAr(String(v).replace(/^\d+\s*-\s*/, '')) || a.code === accCode(v));
-        if (ex) throw new Error(hasChildren(ex.code) ? `"${accLabel(ex)}" حساب رئيسي — اختر حساباً فرعياً تحته` : `"${accLabel(ex)}" موجود في الدليل لكنه غير مسموح في "${c.label}" هنا`);
+        if (ex) { const ok = opts.map(o => o[1]), sameRoot = r => ok.some(o => accCode(o).startsWith(r)),
+            kind = String(ex.code).startsWith(SYS.suppliers) && !sameRoot(SYS.suppliers) ? ' — ده حساب موردين: استورد الملف من «قاعدة بيانات الموردين»' : String(ex.code).startsWith(SYS.customers) && !sameRoot(SYS.customers) ? ' — ده حساب عملاء: استورد الملف من «قاعدة بيانات العملاء»' : '';
+          throw new Error(hasChildren(ex.code) ? `"${accLabel(ex)}" حساب رئيسي — اختر حساباً فرعياً تحته` : `"${accLabel(ex)}" موجود في الدليل لكنه غير مسموح في "${c.label}" هنا${kind || (ok.length ? ` — المسموح: ${ok.slice(0, 8).join('، ')}${ok.length > 8 ? '…' : ''}` : '')}`); }
         throw new Error(`"${v}" غير موجود في قائمة "${c.label}"`); }
       return hit[0];
     }
