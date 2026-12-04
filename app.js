@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 15:30 · 20baf3c';
+  const APP_VERSION = '04/12/2026 17:40 · 0356fcf';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -34,7 +34,7 @@
     'workers', 'dailyLabor', 'advances', 'cashboxes', 'receipts', 'payments', 'boxTransfers', 'journal', 'salesInvoices', 'salesQuotes', 'salesReturns',
     'purchaseOrders', 'purchaseInvoices', 'purchaseReturns', 'stockIn', 'stockOut', 'transfers', 'machines', 'machineOps', 'maintenanceOrders', 'maintenancePlan',
     'units', 'costCenters', 'crops', 'girlsFixed', 'girlsTemp', 'bangladesh', 'branches', 'salesItems', 'supplierAccruals', 'openingBalances',
-    'expenseOrders', 'supplierPayReqs', 'purchaseQuotes', 'fixedAssets', 'stockRequests', 'longLoans'];
+    'expenseOrders', 'supplierPayReqs', 'purchaseQuotes', 'fixedAssets', 'stockRequests', 'longLoans', 'agriOps'];
   const TX_TABLES = ['journal', 'openingBalances', 'receipts', 'payments', 'boxTransfers', 'supplierAccruals', 'salesInvoices', 'salesQuotes', 'salesReturns', 'purchaseOrders', 'purchaseInvoices', 'purchaseReturns',
     'stockIn', 'stockOut', 'transfers', 'attendance', 'payroll', 'leaves', 'dailyLabor', 'advances', 'machineOps', 'maintenanceOrders', 'longLoans'];
   const APP_NAME = 'Sawah ERP';
@@ -1158,6 +1158,14 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       C('code', 'الكود', CODE), C('name', 'المحصول', { suggest: () => [...new Set(db.crops.map(c => c.name))] }), C('variety', 'الصنف'),
       C('season', 'الموسم', { input: 'select', optional: true, allowEmpty: '—', options: opt('صيفي', 'شتوي', 'نيلي', 'معمّر') }), C('notes', 'ملاحظات', { optional: true, full: true })],
       validate: (d, rec) => db.crops.some(c => c !== rec && c.name === d.name && c.variety === d.variety) ? `${d.name} — ${d.variety} مسجل من قبل` : '' },
+    // العمليات الزراعية والبنود الموحدة: اسم موحد لكل عملية / بند حسب النوع (أجور عمالة، أسمدة، مبيدات…) والأشكال الأخرى اللي بيتكتب بيها
+    agriOps: { title: 'العمليات الزراعية', sub: 'الاسم الموحد لكل عملية أو بند حسب النوع، والأشكال الأخرى اللي بيتكتب بيها', single: 'عملية / بند', key: 'name', keyScope: 'type', filter: 'type', cols: [
+      C('code', 'الكود', CODE),
+      C('type', 'النوع', { render: plain, suggest: () => [...new Set(['اجور عماله', 'الاسمده', 'المبيدات', 'بذور وشتلات', 'قطع غيار', 'انشاءات', 'قوي محركه', 'معدات مؤجره', 'القيمه الايجاريه', ...db.agriOps.map(r => r.type)].filter(Boolean))], aka: ['نوع المخزن', 'نوع العملية'] }),
+      C('name', 'الاسم الموحد', { full: true, aka: ['العملية', 'اسم العملية', 'البند', 'الاسم'] }),
+      C('aliases', 'الأشكال الأخرى', { optional: true, full: true, aka: ['الاشكال الاصلية الاخرى', 'الأشكال الأصلية الأخرى'], render: v => v ? `<small>${esc(v)}</small>` : '' }),
+      C('uses', 'عدد مرات الظهور', { ...N, optional: true, aka: ['عدد مرات الظهور الكلي'] }),
+      C('notes', 'ملاحظات', { optional: true, full: true, formOnly: true })] },
     girlsFixed: staffDb('girlsFixed', 'البنات الثابتة', 'عاملة ثابتة', 'الاسم', 'الرقم القومي', 'تشغيلية'),
     girlsTemp: staffDb('girlsTemp', 'البنات المؤقتة', 'عاملة مؤقتة', 'الاسم', 'الرقم القومي', 'تشغيلية'),
     bangladesh: staffDb('bangladesh', 'عمالة بنجلاديش', 'عامل', 'الاسم', 'رقم جواز السفر', 'تشغيلية'),
@@ -1796,7 +1804,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       { title: 'العملاء', icon: 'users', items: () => [...leafUnder(SYS.customers).map(a => 'acct/' + a.code), 'rep/custRep', 'rep/araging', 'rep/salesCust', 'rep/salesCat', 'rep/partybal'] },
       'expenseOrders', 'supplierPayReqs',
       { title: 'التقارير المحاسبية', icon: 'trend', items: ['rep/accRep', 'rep/boxRep', 'rep/suppRep', 'rep/custRep', 'rep/expRep', 'rep/revRep', 'rep/treasuryDaily', 'rep/cashflow', 'bankMoves', 'stockBalances', 'rep/stkValue', 'rep/payrollRep', 'rep/apaging', 'rep/araging', 'rep/expgroups', 'rep/payParties', 'rep/monthly'] }] },
-    { title: 'إدارة التكاليف', icon: 'trend', items: ['rep/costRep', 'costCenters', 'crops', 'stockOut'] },
+    { title: 'إدارة التكاليف', icon: 'trend', items: ['rep/costRep', 'costCenters', 'crops', 'agriOps', 'stockOut'] },
     { title: 'إدارة شئون العاملين', icon: 'users', items: ['attendance',
       { title: 'سركي المرتبات', icon: 'cash', items: ['sarki', 'payroll', 'longLoans', 'payLedger', 'loanLedger'] }, 'leaves', 'rep/payrollRep', 'rep/attRep', 'rep/deptRep'] },
     { title: 'إدارة شئون العمالة', icon: 'hardhat', items: ['dailyLabor', 'advances', 'rep/laborRep'] },
@@ -1815,7 +1823,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       { title: 'قاعدة بيانات الموظفين', icon: 'users', items: ['employees', 'girlsFixed', 'girlsTemp', 'bangladesh', 'workers', 'departments'] },
       { title: 'قاعدة بيانات الأصول الثابتة', icon: 'shield', items: ['fixedAssets', 'machines'] },
       { title: 'الأصناف والمخازن', icon: 'box', items: ['salesItems', 'items', 'units', 'warehouses'] },
-      { title: 'الفروع ومراكز التكلفة', icon: 'list', items: ['branches', 'costCenters', 'crops'] }] },
+      { title: 'الفروع ومراكز التكلفة', icon: 'list', items: ['branches', 'costCenters', 'crops', 'agriOps'] }] },
     { title: 'الإدارة والإعدادات', icon: 'shield', items: ['dashboard', 'reportCenter', 'approvals', 'users', 'import', 'database', 'settings'] },
   ];
   const EMO = {
@@ -1823,7 +1831,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     cashboxes: '🗃️', bankMoves: '🧾', receipts: '📥', payments: '📤', boxTransfers: '🔄', import: '📥', salesInvoices: '🧾', salesQuotes: '💬', salesReturns: '↩️', si_local: '🏪', si_seedlings: '🌱', si_scrap: '♻️', si_livestock: '🐄', sr_local: '↩️', sr_seedlings: '↩️', sr_scrap: '↩️', sr_livestock: '↩️',
     purchaseOrders: '📝', purchaseInvoices: '🧾', purchaseReturns: '↪️', stockBalances: '📦', stockIn: '➕', stockOut: '➖', transfers: '🔁',
     attendance: '🕘', sarki: '🧾', payroll: '💰', longLoans: '💳', payLedger: '📗', loanLedger: '📘', leaves: '🌴', dailyLabor: '👷', advances: '💵', machineOps: '⛽', maintenanceOrders: '🔧', maintenancePlan: '🗓️',
-    expenseOrders: '🧾', supplierPayReqs: '📨', stockRequests: '📋', purchaseQuotes: '💬', fixedAssets: '🏗️', customers: '🤝', suppliers: '🚚', items: '🏷️', warehouses: '🏬', employees: '👔', units: '⚖️', salesItems: '🧺', supplierAccruals: '🗓️', openingBalances: '🧮', branches: '📍', costCenters: '🎯', crops: '🌱', girlsFixed: '👩‍🌾', girlsTemp: '👩', bangladesh: '🧑‍🔧', workers: '🦺', departments: '🏢', machines: '🚜',
+    expenseOrders: '🧾', supplierPayReqs: '📨', stockRequests: '📋', purchaseQuotes: '💬', fixedAssets: '🏗️', customers: '🤝', suppliers: '🚚', items: '🏷️', warehouses: '🏬', employees: '👔', units: '⚖️', salesItems: '🧺', supplierAccruals: '🗓️', openingBalances: '🧮', branches: '📍', costCenters: '🎯', crops: '🌱', agriOps: '🧑‍🌾', girlsFixed: '👩‍🌾', girlsTemp: '👩', bangladesh: '🧑‍🔧', workers: '🦺', departments: '🏢', machines: '🚜',
   };
   // مسار كل صفحة داخل القائمة (لفتح المجموعات التي تحتويها)
   let pagePath = {};
@@ -2503,7 +2511,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // ترقيم تلقائي لكل الشاشات: يكمل على آخر كود مسجل، وإذا كانت الشاشة فارغة يبدأ بالبادئة المحددة لها
   const AUTO_PREFIX = {
     customers: 'CUS-', suppliers: 'SUP-', items: 'ITM-', warehouses: 'WH-', units: 'U-', salesItems: 'SI-', branches: 'BR-', costCenters: 'CC-',
-    crops: 'CR-', departments: 'DEP-', cashboxes: 'BOX-', employees: 'EMP-', workers: 'WRK-', girlsFixed: 'GF-', girlsTemp: 'GT-', bangladesh: 'BD-',
+    crops: 'CR-', agriOps: 'OP-', departments: 'DEP-', cashboxes: 'BOX-', employees: 'EMP-', workers: 'WRK-', girlsFixed: 'GF-', girlsTemp: 'GT-', bangladesh: 'BD-',
     fixedAssets: 'FA-', machines: 'MCH-', journal: 'JV-', receipts: 'RV-', payments: 'PV-', boxTransfers: 'BT-', openingBalances: 'OB-',
     supplierAccruals: 'SA-', salesInvoices: 'SL-', salesQuotes: 'SQ-', salesReturns: 'SR-', purchaseQuotes: 'PQ-', purchaseOrders: 'PO-',
     purchaseInvoices: 'PI-', purchaseReturns: 'PR-', stockIn: 'GRN-', stockOut: 'GIN-', transfers: 'TR-', maintenanceOrders: 'MO-',
@@ -5176,7 +5184,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   function renderImport() {
     const tables = importTables();
     const groups = [['شجرة الحسابات والخزائن والأرصدة الافتتاحية', ['accounts', 'cashboxes', 'openingBalances']],
-      ['قواعد البيانات', ['customers', 'suppliers', 'salesItems', 'items', 'units', 'warehouses', 'branches', 'costCenters', 'crops', 'employees', 'girlsFixed', 'girlsTemp', 'bangladesh', 'workers', 'departments', 'machines']],
+      ['قواعد البيانات', ['customers', 'suppliers', 'salesItems', 'items', 'units', 'warehouses', 'branches', 'costCenters', 'crops', 'agriOps', 'employees', 'girlsFixed', 'girlsTemp', 'bangladesh', 'workers', 'departments', 'machines']],
       ['حركات الخزينة والبنوك', ['receipts', 'payments', 'boxTransfers']], ['الموردون والمشتريات', ['supplierAccruals', 'purchaseOrders', 'purchaseInvoices', 'purchaseReturns']],
       ['المبيعات', ['salesInvoices', 'salesReturns', 'salesQuotes']], ['المخازن', ['stockIn', 'stockOut', 'transfers']], ['الحسابات', ['journal']],
       ['العاملون والعمالة والميكنة', ['attendance', 'payroll', 'longLoans', 'leaves', 'dailyLabor', 'advances', 'machineOps', 'maintenanceOrders', 'maintenancePlan']]];
