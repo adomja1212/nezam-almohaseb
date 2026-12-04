@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 15:21 · a5c6d28';
+  const APP_VERSION = '04/12/2026 15:30 · 20baf3c';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -459,7 +459,11 @@
   const leafAccounts = () => db.accounts.filter(a => !hasChildren(a.code)).sort(codeSort);
   // الحسابات التي يرحّل عليها النظام تلقائياً
   const SYS = { cash: '121', banks: '122', customers: '123', inventory: '124', empAdvances: '1281', otherDebit: '128', drawings: '214', suppliers: '231',
-    accrued: '233', vat: '234', socialIns: '235', sales: '411', otherRev: '423', salaries: '34101', labor: '32105', maint: '32402', defPurchase: '1246', expenses: '3', revenue: '4', accruedSal: '236', chqIn: '129', chqOut: '237', wht: '238', cogs: '311', openEq: '215', finished: '126' };
+    accrued: '233', socialIns: '235', sales: '411', otherRev: '423', salaries: '34101', labor: '32105', maint: '32402', defPurchase: '1246', expenses: '3', revenue: '4', accruedSal: '236', chqIn: '129', chqOut: '237', cogs: '311', openEq: '215', finished: '126' };
+  // الضرائب: لو «مصلحة الضرائب» 234 ليها حسابات فرعية (2341 قيمة مضافة · 2342 خصم وإضافة) القيود تروح عليها
+  const taxLeaf = (re, fb) => { const k = childrenOf('234').find(a => re.test(normAr(a.name))); return k?.code || (acc(fb) ? fb : '234'); };
+  Object.defineProperty(SYS, 'vat', { get: () => taxLeaf(/قيمه ?مضافه/, '234'), enumerable: true });
+  Object.defineProperty(SYS, 'wht', { get: () => taxLeaf(/خصم|اضافه|منبع/, '238'), enumerable: true });
   // حسابات المخزون: مخزون المواد الخام (124 وفروعه) + مخزون الإنتاج التام (126)
   const isInvAcc = code => String(code).startsWith(SYS.inventory) || code === SYS.finished;
   // مراكز التكلفة: كل مرتب أو أجر يُحمّل على المصروف التشغيلي أو التسويقي أو الإداري حسب نوع تكلفة الموظف/العامل
@@ -484,7 +488,7 @@
   const suppAcc = name => catAcc(SYS.suppliers, db.suppliers.find(s => s.name === name)?.category);
   const ownerAcc = name => childrenOf(SYS.drawings).find(a => a.name === name)?.code;
   // فئات المرتبات: كل التزام تحت "أرصدة دائنة أخرى" يقابله مصروف بنفس الاسم بدون "المستحقة" تحت "الأجور والمرتبات"
-  const SUFFIX = /\s*(ال)?مستحقة$/;
+  const SUFFIX = /\s*(ال)?مستحق[ةه]$/;
   // مطابقة الأسماء بدون "ال" والهمزات: "مرتبات العاملين" = "مرتبات عاملين"
   const normName = n => String(n || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').trim().split(/\s+/).map(w => w.replace(/^ال(?=..)/, '')).join(' ');
   const leafByName = (root, n) => memo('lbn:' + root + ':' + n, () => { const k = normName(n); return leafAccounts().find(a => a.code.startsWith(root) && normName(a.name) === k)?.code; });
