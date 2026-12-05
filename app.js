@@ -24,7 +24,7 @@
   // سحابية مشتركة (claude.ai) — كل سجل مستند مستقل في مجموعة باسم الجدول،
   // ومزامنة لحظية بين كل المستخدمين والأجهزة. وإلا: محلية في المتصفح.
   // =====================================================================
-  const APP_VERSION = '04/12/2026 17:40 · 0356fcf';
+  const APP_VERSION = '05/12/2026 11:41 · 3632d40';
   const LOCAL_KEY = 'acc-erp-v4';
   const PREFS_KEY = 'acc-erp-prefs';
   const DB_CAPACITY = 25000;
@@ -34,7 +34,7 @@
     'workers', 'dailyLabor', 'advances', 'cashboxes', 'receipts', 'payments', 'boxTransfers', 'journal', 'salesInvoices', 'salesQuotes', 'salesReturns',
     'purchaseOrders', 'purchaseInvoices', 'purchaseReturns', 'stockIn', 'stockOut', 'transfers', 'machines', 'machineOps', 'maintenanceOrders', 'maintenancePlan',
     'units', 'costCenters', 'crops', 'girlsFixed', 'girlsTemp', 'bangladesh', 'branches', 'salesItems', 'supplierAccruals', 'openingBalances',
-    'expenseOrders', 'supplierPayReqs', 'purchaseQuotes', 'fixedAssets', 'stockRequests', 'longLoans', 'agriOps'];
+    'expenseOrders', 'supplierPayReqs', 'purchaseQuotes', 'fixedAssets', 'stockRequests', 'longLoans', 'agriOps', 'laborMoves'];
   const TX_TABLES = ['journal', 'openingBalances', 'receipts', 'payments', 'boxTransfers', 'supplierAccruals', 'salesInvoices', 'salesQuotes', 'salesReturns', 'purchaseOrders', 'purchaseInvoices', 'purchaseReturns',
     'stockIn', 'stockOut', 'transfers', 'attendance', 'payroll', 'leaves', 'dailyLabor', 'advances', 'machineOps', 'maintenanceOrders', 'longLoans'];
   const APP_NAME = 'Sawah ERP';
@@ -814,6 +814,7 @@
   // ---------- الأيقونات ----------
   const I = p => `<svg viewBox="0 0 24 24">${p}</svg>`;
   const icons = {
+    ok: I('<path d="m5 12 5 5 9-10"/>'),
     dash: I('<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>'),
     db: I('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>'),
     ledger: I('<path d="M4 19V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14"/><path d="M4 19h16M8 15v-3M12 15V8M16 15v-5"/>'),
@@ -969,6 +970,36 @@
     return ''; };
   // حساب المصروف المقترح حسب نوع المورد (عمالة / معدات / سيارات)
   // موردو البضاعة (محاصيل / بضاعة / نقدي) يُستلم منهم مخزون، وغيرهم موردو خدمات بفترة وحساب مقابل
+  // ----- حركة العمالة -----
+  const labTotal = r => Math.round((+r.qty || 0) * (+r.price || 0) * 100) / 100;
+  const labNet = r => Math.round((labTotal(r) - (+r.discount || 0)) * 100) / 100;
+  const labInvKey = r => [r.kind, accCode(r.account), r.party, r.period || r.date].join('|');
+  const labOpRec = n => { const k = normAr(n); return db.agriOps.find(o => normAr(o.name) === k) || db.agriOps.find(o => String(o.aliases || '').split(/[،,]/).some(a => normAr(a) === k)); };
+  const LAB_OP_TYPES = { 'عمالة': ['اجور عماله'], 'مستخلص أعمال': ['اجور عماله', 'معدات مؤجره', 'القيمه الايجاريه'] };
+  const labOpsFor = kind => { const ts = (LAB_OP_TYPES[kind] || LAB_OP_TYPES['مستخلص أعمال']).map(normAr); return [...new Set([...db.agriOps.filter(o => ts.includes(normAr(o.type))).sort((a, b) => (+b.uses || 0) - (+a.uses || 0)).map(o => o.name), ...db.laborMoves.filter(r => r.kind === kind).map(r => r.op)])]; };
+  // حساب المصروف حسب نوع العملية (أجور عمالة / معدات مؤجرة / قيمة إيجارية) ونوع التكلفة، أو المختار يدوياً
+  const labExpAcc = r => { if (accCode(r.expAcc) && acc(accCode(r.expAcc))) return accCode(r.expAcc);
+    const t = normAr(labOpRec(r.op)?.type || ''), ct = r.costType || 'تشغيلية';
+    return (/معدات/.test(t) ? expAcc('إيجار معدات', ct) : /ايجاري/.test(t) ? expAcc('مصروفات القيمة الإيجارية', ct) : expAcc('أجور عمالة', ct)) || laborAcc(ct) || SYS.labor; };
+  // تأكيد فاتورة المورد: كل السطور غير المُرحّلة لنفس (نوع الحركة + الحساب + المورد + الفترة) ← استحقاق مورد لكل حساب مصروف
+  function laborPost(r0) {
+    if (!can('supplierAccruals', 'a')) return denied();
+    const key = labInvKey(r0), L = db.laborMoves.filter(x => !x.accNo && labInvKey(x) === key);
+    if (!L.length) return toast('لا توجد سطور غير مُرحّلة لهذه الفاتورة');
+    const G = new Map(); L.forEach(x => { const a = labExpAcc(x); (G.get(a) || G.set(a, []).get(a)).push(x); });
+    const tot = sum(L, labTotal), disc = sum(L, x => +x.discount || 0), net = sum(L, labNet);
+    const lines = [...G].map(([a, xs]) => `• ${acc(a) ? accLabel(acc(a)) : a}: ${money(sum(xs, labNet))} (${xs.length} سطر)`).join('\n');
+    if (!confirm(`${r0.kind} — ${r0.party}${r0.period ? ' — ' + r0.period : ''}\n${L.length} سطر · الإجمالي ${money(tot)}${disc ? ` · الخصم ${money(disc)}` : ''} · الصافي ${money(net)}\n\nالقيد: من حـ/\n${lines}\nإلى حـ/ ${acc(accCode(r0.account))?.name || ''} — ${r0.party}\n\nتأكيد وترحيل؟`)) return;
+    const date = L.map(x => x.date).filter(Boolean).sort().pop() || today(), nos = [];
+    for (const [a, xs] of G) {
+      const ops = [...new Set(xs.map(x => x.op))], rec = { id: genId(), no: autoNo('supplierAccruals', 'no'), date, account: r0.account, party: r0.party, periodNote: r0.period || fmtDMY(date), expAcc: acc(a) ? accLabel(acc(a)) : a,
+        amount: Math.round(sum(xs, labNet) * 100) / 100, desc: `${r0.kind} — ${r0.party}${r0.period ? ' — ' + r0.period : ''}: ${ops.slice(0, 6).join('، ')}${ops.length > 6 ? '…' : ''}${sum(xs, x => +x.discount || 0) ? ` (بعد خصم ${money(sum(xs, x => +x.discount || 0))})` : ''}`, src: 'laborMoves' };
+      db.supplierAccruals.push(rec); submitForApproval('supplierAccruals', rec, true); nos.push(rec.no);
+      xs.forEach(x => { x.accNo = rec.no; });
+    }
+    cache = {}; save(); renderNav(); renderPage();
+    toast(`تم ترحيل فاتورة ${r0.party}: ${nos.join('، ')} — ${money(net)}`, 6000);
+  }
   const suppKind = accV => { const n = acc(accCode(accV))?.name || ''; return !n ? '' : /محاصيل|بضاع|نقد/.test(n) ? 'goods' : 'service'; };
   const defaultExpFor = accV => { const n = acc(accCode(accV))?.name || '';
     const c = /عمال/.test(n) ? laborAcc('تشغيلية') : /براد|مبرد/.test(n) ? leafByName(SYS.expenses, 'إيجار شاحنات مبردة تشغيلية') : /معدات/.test(n) ? leafByName(SYS.expenses, 'إيجار معدات تشغيلية') : /سيارات/.test(n) ? leafByName(SYS.expenses, 'إيجار سيارات تشغيلية') : '';
@@ -1611,6 +1642,49 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       C('days', 'أيام العمل', N), C('wage', 'اليومية', M), C('total', 'المستحق', computed(r => r.days * r.wage, { total: true })), boxField('يُصرف من')],
       defaults: () => ({ days: 6, box: db.cashboxes.find(b => b.type === 'خزينة')?.name }),
       onSelect: { worker: (f, v) => { const w = db.workers.find(x => x.name === v); if (w) { f.wage.value = w.wage; f.site.value = w.site; } } } },
+    // حركة العمالة (مستخلص أعمال / عمالة): تُدخل سطور للمراجعة ← «تأكيد وترحيل فاتورة المورد» يحوّل سطور نفس المورد والفترة لاستحقاق مورد
+    // (من حـ/ المصروف حسب العملية ونوع التكلفة إلى حـ/ المورد) — الاستحقاق هو اللي بيعمل القيد ويدخل رصيد المورد بعد الاعتماد
+    laborMoves: { title: 'حركة العمالة', prefix: 'LM-', sub: 'مستخلص أعمال أو عمالة — راجع السطور ثم «تأكيد وترحيل فاتورة المورد»: قيد من حـ/ المصروف (حسب العملية ونوع التكلفة) إلى حـ/ المورد', single: 'حركة عمالة', key: 'no', filter: 'kind', cols: [
+      C('kind', 'نوع الحركة', { ...status('عمالة', 'مستخلص أعمال'), aka: ['النوع'] }),
+      C('no', 'رقم الحركة', CODE), C('date', 'التاريخ', D),
+      C('laborType', 'نوع العمالة', { optional: true, suggest: () => [...new Set(['عمالة يومية', 'عمالة مقاولة', 'عمالة بنات', ...db.laborMoves.map(r => r.laborType)].filter(Boolean))] }),
+      C('period', 'الفترة', { optional: true, placeholder: 'مثال: من 1-11-2026 إلى 7-11-2026', aka: ['الفتره'] }),
+      C('account', 'اسم الحساب الدائن', { aka: ['الحساب الدائن', 'اسم الحساب'], input: 'select', allowEmpty: '— اختر حساب الموردين —', options: () => leafAccounts().filter(a => a.code.startsWith(SYS.suppliers)).map(accLabel), render: v => `<span class="pill">${esc(acc(accCode(v))?.name || v)}</span>` }),
+      C('party', 'المورد', { dyn: true, suggest: v => partyOpts(v?.account), aka: ['اسم المورد'] }),
+      C('op', 'العملية', { dyn: true, dynFrom: 'kind', aka: ['العمليه', 'اسم العملية'], suggest: v => labOpsFor(v?.kind) }),
+      C('qty', 'العدد', { ...N, aka: ['الكمية'] }),
+      C('unit', 'الوحدة', { suggest: () => [...new Set(['يومية', 'فدان', 'ساعة', 'نقلة', 'متر', 'طن', 'عدد', ...db.laborMoves.map(r => r.unit)].filter(Boolean))], aka: ['الوحده'] }),
+      C('price', 'سعر الوحدة', { ...M, aka: ['سعر الوحده'] }),
+      C('total', 'إجمالي القيمة', computed(r => labTotal(r), { total: true })),
+      C('costType', 'نوع التكلفة', { input: 'select', options: () => COST_TYPES, aka: ['نوع التكلفه'] }),
+      C('sector', 'القطاع', { optional: true, suggest: () => [...new Set(db.costCenters.map(c => c.sector).filter(Boolean))] }),
+      C('hosha', 'الحوشة', { optional: true, aka: ['الحوشه', 'مركز التكلفة'], dyn: true, dynFrom: 'sector', suggest: v => db.costCenters.filter(c => !v?.sector || c.sector === v.sector).map(c => c.name) }),
+      C('area', 'المساحة', { ...N, optional: true, aka: ['المساحه'] }),
+      C('discount', 'الخصم', { ...M, optional: true }),
+      C('net', 'الصافي', computed(r => labNet(r), { total: true })),
+      C('invTotal', 'إجمالي فاتورة المورد / الفترة', computed(r => sum(db.laborMoves.filter(x => labInvKey(x) === labInvKey(r)), labNet))),
+      C('expAcc', 'حساب المصروف', { optional: true, formOnly: true, input: 'select', allowEmpty: '— تلقائي حسب العملية ونوع التكلفة —', options: () => leafAccounts().filter(a => a.code.startsWith(SYS.expenses)).map(accLabel) }),
+      C('state', 'الحالة', { compute: r => r.accNo ? `مُرحّل — ${r.accNo}` : 'بانتظار التأكيد', render: v => pill(v) }),
+      C('notes', 'ملاحظات', { optional: true, full: true, formOnly: true })],
+      defaults: () => ({ kind: 'عمالة', costType: 'تشغيلية', unit: 'يومية' }),
+      onSelect: { hosha: (f, v) => { const c = db.costCenters.find(x => x.name === v); if (c) { if (f.namedItem('sector') && !f.namedItem('sector').value) f.namedItem('sector').value = c.sector || ''; if (f.namedItem('area') && !+f.namedItem('area').value) f.namedItem('area').value = c.area || ''; } },
+        party: (f, v) => { const h = [...db.laborMoves].reverse().find(r => r.party === v); if (h && f.namedItem('laborType') && !f.namedItem('laborType').value) f.namedItem('laborType').value = h.laborType || ''; } },
+      validate: (d, rec) => {
+        if (rec?.accNo) return `الحركة مُرحّلة في استحقاق المورد ${rec.accNo} — عدّل الاستحقاق أو احذفه أولاً`;
+        if (!['عمالة', 'مستخلص أعمال'].includes(d.kind)) return 'اختر نوع الحركة: عمالة أو مستخلص أعمال';
+        const code = accCode(d.account); if (!code) return 'اختر اسم الحساب الدائن';
+        d.party = canonName(d.party); if (!d.party) return 'اكتب اسم المورد';
+        fixParty(d, partyOpts(d.account));
+        if (!partyOpts(d.account).includes(d.party)) { if (!acc(code) || code === SYS.suppliers) return `اختر المورد من موردي "${acc(code)?.name}"`; autoParty('s', d.party, code); }
+        d.op = String(d.op || '').trim(); if (!d.op) return 'اكتب العملية';
+        const o = labOpRec(d.op); if (o) d.op = o.name;
+        if (!(+d.qty > 0)) return 'اكتب العدد'; if (!(+d.price >= 0)) return 'اكتب سعر الوحدة';
+        if (+d.discount > labTotal(d)) return 'الخصم أكبر من إجمالي القيمة';
+        if (!COST_TYPES.includes(d.costType)) d.costType = 'تشغيلية';
+        if (d.hosha) { const c = db.costCenters.find(x => normAr(x.name) === normAr(d.hosha)); if (c) { d.hosha = c.name; if (!d.sector) d.sector = c.sector || ''; if (!+d.area) d.area = +c.area || 0; } }
+        d.period = String(d.period || '').trim();
+      },
+      actions: [{ icon: 'ok', title: 'تأكيد وترحيل فاتورة المورد (كل سطور نفس المورد والفترة)', show: r => !r.accNo, fn: r => laborPost(r), write: true }] },
     advances: { title: 'السلف والجزاءات', sub: 'السلفة: من حـ/ نوع السلفة (أرصدة مدينة أخرى) · المكافأة: من حـ/ الأجور · الجزاء لا يُرحّل', single: 'حركة', filter: 'type', cols: [
       C('no', 'رقم الحركة', CODE),
       C('date', 'التاريخ', D), C('worker', 'العامل', { input: 'select', options: names('workers') }), C('type', 'النوع', status('سلفة', 'جزاء', 'مكافأة')),
@@ -1734,6 +1808,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     accounts: { title: 'شجرة الحسابات', sub: 'الأرصدة = الرصيد الافتتاحي + الحركات المرحّلة', render: renderTree },
     journal: { title: 'القيود اليومية', sub: 'القيود اليدوية والقيود المتولدة تلقائياً من المستندات', render: renderJournal },
     ledger: { title: 'كشف حساب', sub: 'حركة الحساب التفصيلية والرصيد المتحرك', render: renderLedger },
+    empMoves: { title: 'حركة العاملين', sub: 'الحضور والانصراف والأساسي والبدلات بأسمائها والإضافي (نهاري / ليلي) والتأمينات والإجازات بأنواعها — من شيتات المرتبات المستوردة للسركي', render: () => renderEmpMoves() },
     sarki: { title: 'سركي المرتبات', sub: 'صفحة واحدة لكل أنواع المرتبات: اختر نوع المرتبات ثم أضف شهراً من شيت Excel كما هو — يُدرج الشيت لنوع المرتبات المحدد', render: () => renderSarkiHub() },
     payLedger: { title: 'دفتر سركي المرتبات', sub: 'كشف حساب كل موظف: المستحق من السركي والمصروف له والرصيد — بنفس نظام كشف الحساب', render: () => renderStaffLedger('pay') },
     loanLedger: { title: 'دفتر السلف الطويلة', sub: 'كشف حساب سلف كل موظف: السلف المصروفة والأقساط المخصومة من السركي والمتبقي', render: () => renderStaffLedger('loan') },
@@ -1805,9 +1880,9 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       'expenseOrders', 'supplierPayReqs',
       { title: 'التقارير المحاسبية', icon: 'trend', items: ['rep/accRep', 'rep/boxRep', 'rep/suppRep', 'rep/custRep', 'rep/expRep', 'rep/revRep', 'rep/treasuryDaily', 'rep/cashflow', 'bankMoves', 'stockBalances', 'rep/stkValue', 'rep/payrollRep', 'rep/apaging', 'rep/araging', 'rep/expgroups', 'rep/payParties', 'rep/monthly'] }] },
     { title: 'إدارة التكاليف', icon: 'trend', items: ['rep/costRep', 'costCenters', 'crops', 'agriOps', 'stockOut'] },
-    { title: 'إدارة شئون العاملين', icon: 'users', items: ['attendance',
+    { title: 'إدارة شئون العاملين', icon: 'users', items: ['empMoves', 'attendance',
       { title: 'سركي المرتبات', icon: 'cash', items: ['sarki', 'payroll', 'longLoans', 'payLedger', 'loanLedger'] }, 'leaves', 'rep/payrollRep', 'rep/attRep', 'rep/deptRep'] },
-    { title: 'إدارة شئون العمالة', icon: 'hardhat', items: ['dailyLabor', 'advances', 'rep/laborRep'] },
+    { title: 'إدارة شئون العمالة', icon: 'hardhat', items: ['laborMoves', 'dailyLabor', 'advances', 'rep/laborRep'] },
     { title: 'إدارة المشتريات', icon: 'cart', items: ['purchaseQuotes', 'purchaseOrders', 'purchaseInvoices', 'purchaseReturns', 'rep/purRep'] },
     { title: 'إدارة المبيعات', icon: 'sales', items: ['salesQuotes',
       { title: 'فواتير المبيعات', icon: 'sales', items: [...SALE_TYPES.map(([k]) => 'si_' + k), 'salesInvoices'] },
@@ -1831,7 +1906,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     cashboxes: '🗃️', bankMoves: '🧾', receipts: '📥', payments: '📤', boxTransfers: '🔄', import: '📥', salesInvoices: '🧾', salesQuotes: '💬', salesReturns: '↩️', si_local: '🏪', si_seedlings: '🌱', si_scrap: '♻️', si_livestock: '🐄', sr_local: '↩️', sr_seedlings: '↩️', sr_scrap: '↩️', sr_livestock: '↩️',
     purchaseOrders: '📝', purchaseInvoices: '🧾', purchaseReturns: '↪️', stockBalances: '📦', stockIn: '➕', stockOut: '➖', transfers: '🔁',
     attendance: '🕘', sarki: '🧾', payroll: '💰', longLoans: '💳', payLedger: '📗', loanLedger: '📘', leaves: '🌴', dailyLabor: '👷', advances: '💵', machineOps: '⛽', maintenanceOrders: '🔧', maintenancePlan: '🗓️',
-    expenseOrders: '🧾', supplierPayReqs: '📨', stockRequests: '📋', purchaseQuotes: '💬', fixedAssets: '🏗️', customers: '🤝', suppliers: '🚚', items: '🏷️', warehouses: '🏬', employees: '👔', units: '⚖️', salesItems: '🧺', supplierAccruals: '🗓️', openingBalances: '🧮', branches: '📍', costCenters: '🎯', crops: '🌱', agriOps: '🧑‍🌾', girlsFixed: '👩‍🌾', girlsTemp: '👩', bangladesh: '🧑‍🔧', workers: '🦺', departments: '🏢', machines: '🚜',
+    expenseOrders: '🧾', supplierPayReqs: '📨', stockRequests: '📋', purchaseQuotes: '💬', fixedAssets: '🏗️', customers: '🤝', suppliers: '🚚', items: '🏷️', warehouses: '🏬', employees: '👔', units: '⚖️', salesItems: '🧺', supplierAccruals: '🗓️', openingBalances: '🧮', branches: '📍', costCenters: '🎯', crops: '🌱', agriOps: '🧑‍🌾', laborMoves: '👷‍♂️', empMoves: '🕘', girlsFixed: '👩‍🌾', girlsTemp: '👩', bangladesh: '🧑‍🔧', workers: '🦺', departments: '🏢', machines: '🚜',
   };
   // مسار كل صفحة داخل القائمة (لفتح المجموعات التي تحتويها)
   let pagePath = {};
@@ -2511,7 +2586,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
   // ترقيم تلقائي لكل الشاشات: يكمل على آخر كود مسجل، وإذا كانت الشاشة فارغة يبدأ بالبادئة المحددة لها
   const AUTO_PREFIX = {
     customers: 'CUS-', suppliers: 'SUP-', items: 'ITM-', warehouses: 'WH-', units: 'U-', salesItems: 'SI-', branches: 'BR-', costCenters: 'CC-',
-    crops: 'CR-', agriOps: 'OP-', departments: 'DEP-', cashboxes: 'BOX-', employees: 'EMP-', workers: 'WRK-', girlsFixed: 'GF-', girlsTemp: 'GT-', bangladesh: 'BD-',
+    crops: 'CR-', agriOps: 'OP-', laborMoves: 'LM-', departments: 'DEP-', cashboxes: 'BOX-', employees: 'EMP-', workers: 'WRK-', girlsFixed: 'GF-', girlsTemp: 'GT-', bangladesh: 'BD-',
     fixedAssets: 'FA-', machines: 'MCH-', journal: 'JV-', receipts: 'RV-', payments: 'PV-', boxTransfers: 'BT-', openingBalances: 'OB-',
     supplierAccruals: 'SA-', salesInvoices: 'SL-', salesQuotes: 'SQ-', salesReturns: 'SR-', purchaseQuotes: 'PQ-', purchaseOrders: 'PO-',
     purchaseInvoices: 'PI-', purchaseReturns: 'PR-', stockIn: 'GRN-', stockOut: 'GIN-', transfers: 'TR-', maintenanceOrders: 'MO-',
@@ -3020,6 +3095,50 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     content.insertAdjacentHTML('afterbegin', `<div class="card sk-pick"><label>نوع المرتبات <select class="input" id="skGroup">${G.map(([x, l]) => `<option value="${esc(x)}" ${x === g ? 'selected' : ''}>${esc(l)}${cnt(x) ? ` — ${num(cnt(x))} سطر` : ''}</option>`).join('')}</select></label>
       <span class="hint">الشيت المضاف من Excel يُدرج لنوع المرتبات المختار هنا (حساب ${esc(code)})</span></div>`);
     $('#skGroup').onchange = e => { state.sarkiGroup = e.target.value; renderPage(); };
+  }
+
+  // ---------- حركة العاملين: أعمدة شيت المرتبات مجمّعة (حضور / أساسي / بدلات / إضافي / تأمينات / إجازات) ----------
+  const EM_GROUPS = [
+    ['الحضور والانصراف', h => /حضور|انصراف|غياب|تاخير|تأخير|ايام|يوم عمل|ايام العمل|بصمه|ساعات العمل/.test(h) && !/اجاز|اضافي|بدل/.test(h)],
+    ['الأساسي', h => /اساسي/.test(h)],
+    ['البدلات', h => /بدل|حافز|حوافز|منحه|علاوه|مكافا|انتقال|سكن|وجبه|طبيعه عمل/.test(h) && !/تامين|^(ال)?اجمالي/.test(h)],
+    ['الإضافي (نهاري / ليلي)', h => /اضافي|سهر|نهاري|ليلي/.test(h) && !/خصم|باقه/.test(h)],
+    ['التأمينات', h => /تامين|تأمين/.test(h)],
+    ['الإجازات', h => /اجاز|إجاز|مرضي|عارض|اعتيادي|رصيد/.test(h)],
+    ['الإجمالي والصافي', h => /^(ال)?اجمالي|صافي|المستحق/.test(h)]];
+  function renderEmpMoves() {
+    const G = payGroupOpts().filter(([g]) => db.payroll.some(r => r.sheet && (r.group || staffOf(r.employee)?.group) === g));
+    if (!G.length) { content.innerHTML = '<div class="card"><div class="empty">لا توجد شيتات مرتبات مستوردة بعد — أضف شهراً من شيت Excel في «سركي المرتبات» وستظهر حركة العاملين هنا</div></div>'; return; }
+    const S = state.em ||= {}, group = G.some(([g]) => g === S.group) ? S.group : G[0][0];
+    const lines = db.payroll.filter(r => r.sheet && (r.group || staffOf(r.employee)?.group) === group);
+    const months = [...new Set(lines.map(r => r.month))].filter(Boolean).sort().reverse();
+    const month = months.includes(S.month) ? S.month : months[0], SH = sheetHeadsOf(group, month) || [];
+    const q = normAr(S.q || ''), list = lines.filter(r => r.month === month && (!q || normAr(r.employee + ' ' + (r.sheetCode || '')).includes(q))).sort((a, b) => (a.sheetRow || 1e9) - (b.sheetRow || 1e9));
+    const N = SH.map(h => normAr(String(h || ''))), used = new Set();
+    const info = ['code', 'employee', 'job', 'dept'].map(k => N.findIndex(h => SK_INFO.find(x => x[0] === k)[2](h))).filter(c => c >= 0);
+    info.forEach(c => used.add(c));
+    const isNum = c => list.some(r => typeof r.sheet?.[c] === 'number');
+    const grps = EM_GROUPS.map(([t, f]) => { const cs = N.map((h, c) => c).filter(c => !used.has(c) && N[c] && !skSkip(N[c]) && f(N[c]) && !SK_INFO.some(([, , t2]) => t2(N[c]))); cs.forEach(c => used.add(c)); return [t, cs]; }).filter(([, cs]) => cs.length);
+    const cell = (v, c) => typeof v === 'number' ? (isNum(c) ? num(v) : esc(v)) : esc(String(v ?? ''));
+    content.innerHTML = `<div class="card"><div class="card-head"><div><h3>حركة العاملين — ${esc(group)} — ${esc(monthLabel(month, true))}</h3>
+        <div class="sub">${list.length} موظف · من شيت المرتبات المستورد للسركي · ${grps.map(([t, cs]) => `${t} (${cs.length})`).join(' · ') || 'لم يُتعرّف على أعمدة الحركة في هذا الشيت'}</div></div>
+        <div class="spacer"></div><div class="toolbar">
+          <select class="input" id="emGroup">${G.map(([g, l]) => `<option value="${esc(g)}" ${g === group ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+          <select class="input" id="emMonth">${months.map(m => `<option value="${m}" ${m === month ? 'selected' : ''}>${esc(monthLabel(m, true))}</option>`).join('')}</select>
+          <input class="input" id="emQ" placeholder="بحث بالاسم أو الكود" value="${esc(S.q || '')}">
+          <button class="btn ghost" id="emXl">${icons.export}تصدير Excel</button>
+          <button class="btn ghost" data-print-page>${icons.print}طباعة</button></div></div>
+      <div class="table-wrap sk-full em-tbl"><table>
+        <thead><tr><th rowspan="2">#</th>${info.map(c => `<th rowspan="2">${esc(SH[c])}</th>`).join('')}${grps.map(([t, cs]) => `<th colspan="${cs.length}" class="em-g">${esc(t)}</th>`).join('')}</tr>
+          <tr>${grps.map(([, cs]) => cs.map(c => `<th>${esc(SH[c])}</th>`).join('')).join('')}</tr></thead>
+        <tbody>${list.map((r, i) => `<tr><td class="num">${i + 1}</td>${info.map(c => `<td>${esc(String(r.sheet[c] ?? ''))}</td>`).join('')}${grps.map(([, cs]) => cs.map(c => `<td class="${isNum(c) ? 'num' : ''}">${cell(r.sheet[c], c)}</td>`).join('')).join('')}</tr>`).join('') || `<tr><td colspan="99" class="empty">لا يوجد</td></tr>`}</tbody>
+        ${list.length ? `<tfoot><tr><td></td>${info.map((c, i) => `<td>${i ? '' : 'الإجمالي'}</td>`).join('')}${grps.map(([, cs]) => cs.map(c => `<td class="num">${isNum(c) ? num(Math.round(sum(list, r => typeof r.sheet[c] === 'number' ? r.sheet[c] : 0) * 100) / 100) : ''}</td>`).join('')).join('')}</tr></tfoot>` : ''}
+      </table></div></div>`;
+    $('#emGroup').onchange = e => { S.group = e.target.value; S.month = ''; renderPage(); };
+    $('#emMonth').onchange = e => { S.month = e.target.value; renderPage(); };
+    $('#emQ').onchange = e => { S.q = e.target.value; renderPage(); };
+    const cols = [...info, ...grps.flatMap(([, cs]) => cs)];
+    $('#emXl').onclick = () => exportGrid(`حركة العاملين ${group} ${month}`, cols.map(c => (grps.find(([, cs]) => cs.includes(c))?.[0] ? grps.find(([, cs]) => cs.includes(c))[0] + ' — ' : '') + SH[c]), list.map(r => cols.map(c => r.sheet[c] ?? '')));
   }
 
   // ---------- سركي حساب مرتبات: شيت الشهر لكل الموظفين ----------
@@ -4166,7 +4285,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     accountant: { title: 'محاسب', build: () => ({ perms: { ...grant(permPages(), 'v'), ...grant(['accounts', 'journal', 'cashboxes', 'receipts', 'payments', 'expenseOrders', 'supplierPayReqs', 'fixedAssets', 'supplierAccruals', 'salesInvoices', 'salesReturns', 'purchaseInvoices', 'purchaseReturns', 'payroll', 'customers', 'suppliers'], 'vae') }, special: ['export'] }) },
     storekeeper: { title: 'أمين مخزن', build: () => ({ perms: { ...grant(['dashboard', 'suppliers', 'purchaseOrders'], 'v'), ...grant(['items', 'units', 'warehouses', 'stockBalances', 'stockIn', 'stockOut', 'transfers', 'stockRequests', 'purchaseQuotes', 'purchaseOrders'], 'vae'), ...grant(['branches', 'costCenters'], 'v') }, special: ['export'] }) },
     sales: { title: 'مندوب مبيعات', build: () => ({ perms: { ...grant(['dashboard', 'items', 'stockBalances'], 'v'), ...grant(['customers', 'salesItems', 'salesInvoices', 'salesQuotes', 'salesReturns', 'receipts'], 'vae') }, special: [] }) },
-    hr: { title: 'شئون العاملين', build: () => ({ perms: { ...grant(['dashboard'], 'v'), ...grant(['employees', 'girlsFixed', 'girlsTemp', 'bangladesh', 'costCenters', 'attendance', 'payroll', 'longLoans', 'payLedger', 'loanLedger', 'leaves', 'departments', 'workers', 'dailyLabor', 'advances'], 'vae') }, special: ['export'] }) },
+    hr: { title: 'شئون العاملين', build: () => ({ perms: { ...grant(['dashboard'], 'v'), ...grant(['employees', 'girlsFixed', 'girlsTemp', 'bangladesh', 'costCenters', 'attendance', 'payroll', 'longLoans', 'payLedger', 'loanLedger', 'leaves', 'departments', 'workers', 'laborMoves', 'dailyLabor', 'advances'], 'vae') }, special: ['export'] }) },
     maint: { title: 'الميكنة والصيانة', build: () => ({ perms: { ...grant(['dashboard', 'items', 'stockBalances'], 'v'), ...grant(['machines', 'machineOps', 'maintenanceOrders', 'maintenancePlan', 'stockOut'], 'vae') }, special: [] }) },
     viewer: { title: 'مشاهد', build: () => ({ perms: grant(permPages(), 'v'), special: [] }) },
     custom: { title: 'مخصص', build: () => ({ perms: { dashboard: 'v' }, special: [] }) },
@@ -4186,7 +4305,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
     if (String(page).startsWith('rep/')) { const r = REPORTS.find(x => x.id === page.slice(4)); return !!r && act === 'v' && can(r.need); }
     if (String(page).startsWith('wh/')) return act === 'v' && ['stockIn', 'stockOut', 'transfers', 'stockBalances', 'items'].some(x => String(u.perms?.[x] || '').includes('v'));
     if (String(page).startsWith('acct/')) return act === 'v' && can('ledger');
-    if (page === 'sarki' || String(page).startsWith('sarki/')) return can('payroll', act);
+    if (page === 'sarki' || page === 'empMoves' || String(page).startsWith('sarki/')) return can('payroll', act);
     if (String(page).startsWith('cust/')) return can('customers', act);
     if (String(page).startsWith('supp/')) return can('suppliers', act);
     if (page === 'bankMoves' || String(page).startsWith('box/')) return act === 'v' && ['receipts', 'payments', 'boxTransfers', 'cashboxes'].some(x => String(u.perms?.[x] || '').includes('v'));
@@ -5187,7 +5306,7 @@ C('openDr', 'رصيد أول المدة — مدين (يُرحّل بعد الا
       ['قواعد البيانات', ['customers', 'suppliers', 'salesItems', 'items', 'units', 'warehouses', 'branches', 'costCenters', 'crops', 'agriOps', 'employees', 'girlsFixed', 'girlsTemp', 'bangladesh', 'workers', 'departments', 'machines']],
       ['حركات الخزينة والبنوك', ['receipts', 'payments', 'boxTransfers']], ['الموردون والمشتريات', ['supplierAccruals', 'purchaseOrders', 'purchaseInvoices', 'purchaseReturns']],
       ['المبيعات', ['salesInvoices', 'salesReturns', 'salesQuotes']], ['المخازن', ['stockIn', 'stockOut', 'transfers']], ['الحسابات', ['journal']],
-      ['العاملون والعمالة والميكنة', ['attendance', 'payroll', 'longLoans', 'leaves', 'dailyLabor', 'advances', 'machineOps', 'maintenanceOrders', 'maintenancePlan']]];
+      ['العاملون والعمالة والميكنة', ['attendance', 'payroll', 'longLoans', 'leaves', 'laborMoves', 'dailyLabor', 'advances', 'machineOps', 'maintenanceOrders', 'maintenancePlan']]];
     const listed = new Set(groups.flatMap(g => g[1])); const rest = tables.filter(x => !listed.has(x)); if (rest.length) groups.push(['أخرى', rest]);
     content.innerHTML = `
       <div class="card" style="margin-bottom:18px"><div class="card-body imp-help">

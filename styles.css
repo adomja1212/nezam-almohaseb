@@ -1631,3 +1631,4 @@ tbody tr:hover td { background: #f7f9fc; }
 .a5-info th { width: auto; }
 .a5-kv span, .a5-kv b { min-width: 0; overflow: hidden; white-space: nowrap; }
 .a5-info th { overflow: hidden; }
+.em-tbl th.em-g{text-align:center;background:var(--accent-soft,#eef4ff);border-bottom:2px solid var(--border,#ddd)}
